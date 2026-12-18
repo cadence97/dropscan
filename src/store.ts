@@ -73,6 +73,8 @@ interface State {
   // gating
   needsAd: () => boolean;
   grantUnlimited: () => void;
+  grantGrace: (scans: number) => void;
+  adsWatched: number;
   // session
   addScan: (c: ScannedCard, xp: number) => void;
   toggleFoil: (uid: string) => void;
@@ -136,6 +138,7 @@ const initial = {
   xp: 0,
   lifetimeScans: 0,
   lifetimeValue: 0,
+  adsWatched: 0,
   lifetimeByCur: {} as Partial<Record<Currency, number>>,
   bestDrop: null as ScannedCard | null,
   collections: [] as Collection[],
@@ -162,7 +165,8 @@ export const useStore = create<State>()(
         if (Date.now() < unlimitedUntil) return false;
         return freeUsed >= FREE_SCANS;
       },
-      grantUnlimited: () => set({ unlimitedUntil: Date.now() + UNLIMITED_MS, freeUsed: FREE_SCANS }),
+      grantUnlimited: () => set({ unlimitedUntil: Date.now() + UNLIMITED_MS, freeUsed: FREE_SCANS, adsWatched: get().adsWatched + 1 }),
+      grantGrace: (n) => set({ freeUsed: Math.max(0, get().freeUsed - n) }),
 
       addScan: (c, xp) => {
         const s = get();

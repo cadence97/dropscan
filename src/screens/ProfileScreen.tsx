@@ -12,6 +12,7 @@ import { confirmDo } from './CollectionsScreen';
 import { RANKS } from './ScanScreen';
 import PricePicker from '../components/PricePicker';
 import { play, Sfx } from '../services/sfx';
+import { showAdPrivacyOptions, useAds } from '../services/ads';
 import { activeSource, currencyOf } from '../services/priceSources';
 
 const KINDS: ConfettiKind[] = ['mana', 'runes', 'hoard', 'sparks', 'starfall'];
@@ -27,6 +28,7 @@ export default function ProfileScreen() {
   const cur = currencyOf(activeSource());
   // older saves only have the dollar total
   const found = st.lifetimeByCur[cur] ?? (cur === 'USD' ? st.lifetimeValue : 0);
+  const adPrivacy = useAds((a) => a.privacyOptionsRequired);
   const rank = RANKS[Math.min(RANKS.length - 1, Math.floor((lvl.level - 1) / 3))];
   const [toast, setToast] = useState<string | null>(null);
   const toastA = useRef(new Animated.Value(0)).current;
@@ -204,12 +206,13 @@ export default function ProfileScreen() {
               <>
                 <Txt v="title">Free</Txt>
                 <Txt style={{ marginTop: 4, color: t.faded }}>
-                  {FREE_SCANS} scans, then a 15-second ad refills you for 30 minutes of unlimited scanning. As many times as you like.
+                  {FREE_SCANS} free scans, then you can watch a short video ad (up to 30 seconds) for 30 minutes of unlimited scanning. As often as you like.
                 </Txt>
                 <Btn title="Go Pro · $2.99 a month" kind="gold" style={{ marginTop: 12 }} onPress={() => st.setSettings({ premium: true })} />
                 <Txt v="small" style={{ marginTop: 6 }}>
                   Test build: this switches Pro on straight away.
                 </Txt>
+                {adPrivacy ? <Btn title="Ad privacy choices" kind="ghost" style={{ marginTop: 10 }} onPress={showAdPrivacyOptions} /> : null}
               </>
             )}
           </Panel>

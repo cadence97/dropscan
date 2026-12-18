@@ -12,6 +12,7 @@ import { AlegreyaSans_500Medium } from '@expo-google-fonts/alegreya-sans/500Medi
 import { AlegreyaSans_700Bold } from '@expo-google-fonts/alegreya-sans/700Bold';
 import { AlegreyaSans_800ExtraBold } from '@expo-google-fonts/alegreya-sans/800ExtraBold';
 import { useTheme } from './src/theme';
+import { useStore } from './src/store';
 import { Backdrop } from './src/components/ui';
 import TabBar, { Tab } from './src/components/TabBar';
 import ScanScreen from './src/screens/ScanScreen';
@@ -21,6 +22,7 @@ import ChatScreen from './src/screens/ChatScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import { startPriceWatch } from './src/services/priceWatch';
 import { initSfx } from './src/services/sfx';
+import { initAds } from './src/services/ads';
 import CardViewer from './src/components/CardViewer';
 import Tour from './src/components/Tour';
 import ErrorBoundary from './src/components/ErrorBoundary';
@@ -49,6 +51,7 @@ export default function App() {
 
   useEffect(() => {
     initSfx();
+    if (!useStore.getState().settings.premium) initAds();
     return startPriceWatch();
   }, []);
 

@@ -11,7 +11,8 @@ import { alpha, money, RARITY_COLOR, useTheme } from '../theme';
 import CardArt from '../components/CardArt';
 import Confetti, { AUTO_CONFETTI } from '../components/Confetti';
 import DropBanner from '../components/DropBanner';
-import AdModal from '../components/AdModal';
+import RewardGate from '../components/RewardGate';
+import { NO_FILL_GRACE_SCANS } from '../config/ads';
 import SaveSheet from '../components/SaveSheet';
 import AmendSheet from '../components/AmendSheet';
 import Orb from '../components/Orb';
@@ -387,7 +388,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
         </Animated.View>
       )}
 
-      <AdModal
+      <RewardGate
         visible={adOpen}
         onReward={() => {
           st.grantUnlimited();
@@ -395,10 +396,16 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
           play('mana');
           buzz('rare');
         }}
+        onGrace={() => {
+          st.grantGrace(NO_FILL_GRACE_SCANS);
+          setAdOpen(false);
+          showToast(`${NO_FILL_GRACE_SCANS} scans added`);
+        }}
         onGoPro={() => {
           setAdOpen(false);
           goPro();
         }}
+        onClose={() => setAdOpen(false)}
       />
       <QuestSheet visible={questOpen} onClose={() => setQuestOpen(false)} onClaimed={showToast} />
       <BulkSheet visible={bulkOpen} onClose={() => setBulkOpen(false)} />

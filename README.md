@@ -190,3 +190,19 @@ Needs your setup:
 - GitHub Pages for the extra price feed.
 
 Safety net: an error screen ("The spell fizzled") replaces any crash, and your collections stay saved.
+
+## Ads (rewarded video)
+
+DropScan uses **Google AdMob rewarded ads** (`react-native-google-mobile-ads` v17).
+- **The flow:** after 10 free scans, the app offers *"Watch one short video ad (up to 30 seconds) for 30 minutes of unlimited scanning"*, with **Watch ad / Go Pro / Not now**.
+  - The reward only counts if the ad is watched to the end.
+  - If no ad is available, the user gets 10 scans instead of being locked out.
+- **Consent:** Google's consent form (UMP) runs before ads start, and only shows where the law requires it (EEA, UK, Switzerland). Profile shows **Ad privacy choices** for those users.
+- **Test mode:** `src/config/ads.ts` → `USE_TEST_ADS = true` uses Google's test units, which always show a "Test Ad" and never pay. Expo Go and web show a 15-second practice ad instead.
+
+**Going live**
+1. Create an AdMob account and add an app (Android). Put its App ID in `app.json` → `react-native-google-mobile-ads.androidAppId`.
+2. Create a **Rewarded** ad unit (reward: 30 × "minutes") and paste its ID in `src/config/ads.ts`. Set `USE_TEST_ADS = false`.
+3. Add `app-ads.txt` to the website listed on your store page (AdMob gives you the line to add).
+4. In Play Console, mark "Contains ads" and declare the Advertising ID in Data safety.
+5. Later, for more money: turn on **AdMob mediation** with AppLovin, Unity Ads, Liftoff and Meta. Each needs its adapter in the build.
