@@ -3,6 +3,7 @@ import { CameraView } from 'expo-camera';
 import { ScannedCard } from '../types';
 import { look, Rect } from './capture';
 import { cluesFrom } from './parse';
+import type { Quad } from './layout';
 import { identify } from './match';
 
 /**
@@ -20,6 +21,7 @@ import { identify } from './match';
  *    four copies one after another still counts four).
  */
 export type ScanPhase = 'off' | 'searching' | 'reading' | 'locked' | 'hold' | 'unsure';
+export type ScanHint = null | 'closer' | 'steady';
 
 interface Opts {
   cam: RefObject<CameraView | null>;
@@ -33,6 +35,10 @@ interface Opts {
 export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
   const [phase, setPhase] = useState<ScanPhase>('off');
   const [lastMs, setLastMs] = useState(0);
+  /** outline of the card currently in view (viewfinder px), null when none */
+  const [quad, setQuad] = useState<Quad | null>(null);
+  const [hint, setHint] = useState<ScanHint>(null);
+  const blank = useRef(0);
   const busy = useRef(false);
   const lastKey = useRef<string | null>(null);
   const pending = useRef<string | null>(null);
@@ -47,11 +53,17 @@ export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
     if (!c || busy.current || !geo.current.finder.w) return null;
     busy.current = true;
     try {
-      const seen = await look(c, geo.current.finder, geo.current.card, misses.current >= 2);
+      const seen = await look(c, geo.current.finder, geo.current.card);
       if (!seen) return null;
       setLastMs(seen.ms);
+      // keep the outline on screen through one blank look so it doesn't flicker
+      if (seen.quad) {
+        blank.current = 0;
+        setQuad(seen.quad);
+      } else if (++blank.current >= 2) setQuad(null);
+      setHint(seen.far ? 'closer' : seen.quad && !seen.anyText ? 'steady' : null);
       let clues = cluesFrom(seen.title, seen.footer);
-      if (!clues.title && seen.whole) clues = { ...clues, ...cluesFrom(seen.whole, []), ...pick(clues) };
+      if (!clues.title && seen.whole.length) clues = { ...clues, ...cluesFrom(seen.whole, []), ...pick(clues) };
       if (!clues.title && !clues.set) {
         // nothing readable: the card was taken away (or isn't in the frame yet)
         misses.current++;
@@ -59,7 +71,7 @@ export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
           lastKey.current = null;
           pending.current = null;
         }
-        setPhase('searching');
+        setPhase(seen.quad ? 'reading' : 'searching');
         return null;
       }
       setPhase((p) => (p === 'hold' ? 'hold' : 'reading'));
@@ -91,6 +103,7 @@ export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
   useEffect(() => {
     if (!enabled) {
       setPhase('off');
+      setQuad(null);
       return;
     }
     let alive = true;
@@ -109,7 +122,7 @@ export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
   /** Orb tap: read right now and add even if it's the same card again. */
   const scanNow = useCallback(() => once(true), []);
 
-  return { phase, lastMs, scanNow };
+  return { phase, lastMs, scanNow, quad, hint };
 }
 
 const pick = (c: { set: string | null; number: string | null; artist: string | null; year: number | null; modernFooter: boolean }) => ({

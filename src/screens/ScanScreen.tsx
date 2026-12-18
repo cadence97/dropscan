@@ -2,6 +2,8 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, Easing, FlatList, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { CameraView, useCameraPermissions } from 'expo-camera';
+import { CardOutline, SCAN_BLUE } from '../components/CardOutline';
+import { rectQuad } from '../scan/layout';
 import { useStore, costPerCard, FREE_SCANS, levelInfo } from '../store';
 import { scanner, tierFor, TIER_META } from '../services/scanner';
 import { buzz } from '../services/haptics';
@@ -189,7 +191,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
 
   // what the frame shows: gold while looking, blue once a card is being read / has been read
   const ph = scanning ? 'reading' : engine.phase;
-  const SCAN_BLUE = '#4DA8FF';
+  const outlineQuad = engine.quad ?? (ph === 'reading' || ph === 'locked' || ph === 'hold' ? rectQuad(cardRect) : null);
   const frameColor = ph === 'reading' || ph === 'locked' || ph === 'hold' ? SCAN_BLUE : ph === 'unsure' ? t.value : t.accent;
   const status =
     !cameraMode
@@ -198,8 +200,12 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
         : perm && !perm.granted
         ? 'DropScan needs the camera to read your cards'
         : 'Starting the camera…'
+      : engine.hint === 'closer'
+      ? 'Move closer so the card fills the frame'
       : ph === 'reading'
-      ? 'Reading…'
+      ? engine.hint === 'steady'
+        ? 'Found it. Hold steady…'
+        : 'Reading…'
       : ph === 'locked'
       ? 'Got it. Next card!'
       : ph === 'hold'
@@ -287,7 +293,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
           setFinderW(e.nativeEvent.layout.width);
         }}>
         {showCamera ? (
-          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" animateShutter={false} mute autofocus="on" />
+          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" ratio="4:3" animateShutter={false} mute autofocus="on" />
         ) : (
           <LinearGradient colors={[alpha(t.orb[2], 0.9), t.bg, alpha(t.orb[2], 0.6)]} style={StyleSheet.absoluteFill} />
         )}
@@ -307,26 +313,6 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
               <Corner color={frameColor} />
             </View>
           ))}
-          {/* the blue outline around a card that's been found */}
-          {cameraMode && (ph === 'reading' || ph === 'locked' || ph === 'hold') ? (
-            <View
-              pointerEvents="none"
-              style={{
-                position: 'absolute',
-                width: CARD_W + 6,
-                height: CARD_W * 1.4 + 6,
-                borderRadius: CARD_W * 0.055,
-                borderWidth: ph === 'reading' ? 2 : 3,
-                borderStyle: ph === 'reading' ? 'dashed' : 'solid',
-                borderColor: SCAN_BLUE,
-                shadowColor: SCAN_BLUE,
-                shadowOpacity: 0.9,
-                shadowRadius: 14,
-                elevation: 10,
-              }}
-            />
-          ) : null}
-
           {last && !scanning && lastTier !== 'bulk' ? <RarityBurst key={'rb' + last.uid} color={TIER_META[lastTier].color} size={CARD_W * 2.2} strength={lastTier === 'jackpot' ? 2 : 1} /> : null}
           {!cameraMode && last && !scanning ? (
             <Animated.View style={{ opacity: cardOp, transform: [{ perspective: 900 }, { scale: cardScale }, { rotateY: cardRot }] }}>
@@ -347,6 +333,9 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
             </Animated.View>
           )}
         </View>
+
+        {/* the blue outline hugging the card the camera found */}
+        {cameraMode && (outlineQuad) ? <CardOutline quad={outlineQuad} mode={ph === 'locked' || ph === 'hold' ? ph : 'reading'} label={ph === 'locked' || ph === 'hold' ? last?.name : null} /> : null}
 
         {/* last identified card, tucked in the corner so the camera stays clear */}
         {cameraMode && last ? (
