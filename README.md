@@ -206,3 +206,14 @@ DropScan uses **Google AdMob rewarded ads** (`react-native-google-mobile-ads` v1
 3. Add `app-ads.txt` to the website listed on your store page (AdMob gives you the line to add).
 4. In Play Console, mark "Contains ads" and declare the Advertising ID in Data safety.
 5. Later, for more money: turn on **AdMob mediation** with AppLovin, Unity Ads, Liftoff and Meta. Each needs its adapter in the build.
+
+## Real scanning (camera → card)
+
+- **Hands-free:** hold a card in the frame. About once a second DropScan takes a silent low-res photo and crops two strips: the title line, and the bottom-left set/number line. ML Kit reads them on the phone (free, offline, nothing uploaded).
+- **Matching:**
+  - Set code + collector number (2015+ cards) → one exact Scryfall lookup, checked against the title. Accepted from a single look.
+  - Otherwise the title → fuzzy name match, then the printing that fits the artist, © year and **white/black border** (sampled from the card's edge) best. Name-only reads must agree twice in a row.
+- **The frame:** gold corners while looking, a blue dashed outline while reading, solid blue when the card is locked. The same card isn't added twice in a row, but take it away and bring another copy and it counts again.
+- **Orb tap:** forces a read right now, and adds it even if it's the same card.
+- **Tests:** `tools/test-parse.ts` and `tools/test-match.ts` (run on every build).
+- **Foil:** can't be told apart reliably by a phone camera yet, so it defaults to non-foil (tap to change).

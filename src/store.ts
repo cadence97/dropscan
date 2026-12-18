@@ -117,7 +117,7 @@ const initial = {
     boostDrops: true,
     liveCamera: true,
     haptics: true,
-    autoScan: false,
+    autoScan: true,
     aiEndpoint: '',
     geminiKey: '',
     theme: 'tome',
@@ -324,7 +324,7 @@ export const useStore = create<State>()(
     }),
     {
       name: 'dropscan-v1',
-      version: 2,
+      version: 3,
       storage: createJSONStorage(() => AsyncStorage),
       // keep old saves working when new settings appear
       merge: (persisted: any, current) => ({
@@ -333,7 +333,11 @@ export const useStore = create<State>()(
         settings: { ...current.settings, ...(persisted?.settings ?? {}) },
         lifetimeByCur: persisted?.lifetimeByCur ?? (persisted?.lifetimeValue ? { USD: persisted.lifetimeValue } : {}),
       }),
-      migrate: (p: any) => p,
+      migrate: (p: any, from: number) => {
+        // v3: real camera scanning arrives, and it's hands-free by default
+        if (from < 3 && p?.settings) p.settings.autoScan = true;
+        return p;
+      },
       onRehydrateStorage: () => (state) => {
         if (state) setActiveSource(state.settings.priceSource ?? 'auto');
       },

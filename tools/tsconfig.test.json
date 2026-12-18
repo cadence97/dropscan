@@ -1,0 +1,4 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": { "baseUrl": "..", "paths": { "react-native": ["tools/stubs/react-native.ts"] } }
+}

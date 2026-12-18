@@ -222,10 +222,8 @@ export default function ProfileScreen() {
             SCANNING
           </Txt>
           <Panel>
-            <Row label="Live camera behind the frame" value={settings.liveCamera} onChange={toggle('liveCamera')} />
             <Row label="Haptics" value={settings.haptics} onChange={toggle('haptics')} />
-            <Row label="Auto-scan for bulk" value={settings.autoScan} onChange={toggle('autoScan')} />
-            <Row label="Testing: more good pulls" value={settings.boostDrops} onChange={toggle('boostDrops')} />
+            <Row label="Auto-scan (reads each card as you hold it up)" value={settings.autoScan} onChange={toggle('autoScan')} />
           </Panel>
 
           {/* oracle */}

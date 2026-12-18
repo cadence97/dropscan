@@ -17,6 +17,8 @@ import SaveSheet from '../components/SaveSheet';
 import AmendSheet from '../components/AmendSheet';
 import Orb from '../components/Orb';
 import MagicCircle from '../components/MagicCircle';
+import { useAutoScanner } from '../scan/useAutoScanner';
+import { ocrAvailable } from '../scan/capture';
 import RollingNumber from '../components/RollingNumber';
 import FloatUp from '../components/FloatUp';
 import RarityBurst from '../components/RarityBurst';
@@ -55,8 +57,6 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
   const beam = useRef(new Animated.Value(0)).current;
   const cardIn = useRef(new Animated.Value(1)).current;
   const toastA = useRef(new Animated.Value(0)).current;
-  const autoRef = useRef(false);
-  autoRef.current = settings.autoScan && active;
 
   useEffect(() => {
     const iv = setInterval(() => tick((x) => x + 1), 1000);
@@ -111,7 +111,43 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
     ]).start(() => setToast(null));
   };
 
-  // ---- cast ----
+  // ---- real scanning (camera + on-device OCR) ----
+  const camRef = useRef<CameraView>(null);
+  const cameraMode = Platform.OS !== 'web' && ocrAvailable && !!perm?.granted;
+  const cardRect = { x: (finderW - CARD_W) / 2, y: (finderH - CARD_W * 1.4) / 2, w: CARD_W, h: CARD_W * 1.4 };
+
+  /** A card was identified (or demo-scanned): add it and celebrate. Returns false if out of scans. */
+  const commit = useCallback((card: ScannedCard, manual: boolean) => {
+    if (useStore.getState().needsAd()) {
+      setAdOpen(true);
+      return false;
+    }
+    const s = useStore.getState().settings;
+    setDrop(null);
+    const tier = tierFor(card.priceUsd, s.dropThreshold);
+    useStore.getState().addScan(card, TIER_META[tier].xp);
+    setLastUid(card.uid);
+    reveal.setValue(0.45);
+    Animated.timing(reveal, { toValue: 0, duration: 380, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
+    cardIn.setValue(0);
+    Animated.spring(cardIn, { toValue: 1, friction: 7, tension: 80, useNativeDriver: true }).start();
+    buzz(tier);
+    play(dropSound(tier));
+    if (tier !== 'bulk') setDrop({ tier, card, key: card.uid });
+    const val = card.priceUsd ?? 0;
+    setPops((p) => [...p.slice(-3), { id: card.uid, text: `+${money(val)}`, color: tier === 'bulk' ? t.faded : TIER_META[tier].color, big: tier !== 'bulk' }]);
+    return true;
+  }, []);
+
+  const engine = useAutoScanner({
+    cam: camRef,
+    finder: { w: finderW, h: finderH },
+    card: cardRect,
+    enabled: cameraMode && active && settings.autoScan && !adOpen && !saveOpen && !amend && !bulkOpen && !questOpen,
+    onCard: (c) => commit(c, false),
+  });
+
+  // ---- orb tap: scan right now ----
   const doScan = useCallback(async () => {
     if (scanning) return;
     if (useStore.getState().needsAd()) {
@@ -119,9 +155,15 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
       return;
     }
     setScanning(true);
-    setDrop(null); // next card: clear the last celebration
     buzz('tap');
     play('scan');
+    if (cameraMode) {
+      const got = await engine.scanNow();
+      setScanning(false);
+      if (!got && !useStore.getState().needsAd()) showToast("Couldn't read that one. Hold it flat inside the frame.");
+      return;
+    }
+    // no camera here (browser preview): demo cards so the rest of the app can be tried
     beam.setValue(0);
     const sweep = Animated.loop(
       Animated.sequence([
@@ -130,27 +172,11 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
       ])
     );
     sweep.start();
-    const s = useStore.getState().settings;
-    const [card] = await Promise.all([scanner.scan({ boostDrops: s.boostDrops }), new Promise((r) => setTimeout(r, 720))]);
+    const [card] = await Promise.all([scanner.scan({ boostDrops: true }), new Promise((r) => setTimeout(r, 720))]);
     sweep.stop();
-
-    const tier = tierFor(card.priceUsd, s.dropThreshold);
-    useStore.getState().addScan(card, TIER_META[tier].xp);
-    setLastUid(card.uid);
-    reveal.setValue(0.55);
-    Animated.timing(reveal, { toValue: 0, duration: 420, easing: Easing.out(Easing.quad), useNativeDriver: true }).start();
-    cardIn.setValue(0);
-    Animated.spring(cardIn, { toValue: 1, friction: 7, tension: 80, useNativeDriver: true }).start();
-    buzz(tier);
-    play(dropSound(tier));
-    if (tier !== 'bulk') setDrop({ tier, card, key: card.uid });
-    const val = card.priceUsd ?? 0;
-    setPops((p) => [...p.slice(-3), { id: card.uid, text: `+${money(val)}`, color: tier === 'bulk' ? t.faded : TIER_META[tier].color, big: tier !== 'bulk' }]);
     setScanning(false);
-    if (autoRef.current) setTimeout(() => autoRef.current && doScanRef.current(), tier === 'bulk' ? 900 : 2700);
-  }, [scanning]);
-  const doScanRef = useRef(doScan);
-  doScanRef.current = doScan;
+    commit(card, true);
+  }, [scanning, cameraMode]);
 
   const beamY = beam.interpolate({ inputRange: [0, 1], outputRange: [0, CARD_W * 1.4] });
   const cardScale = cardIn.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] });
@@ -158,8 +184,31 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
   const cardOp = cardIn.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] });
 
   const lastTier = last ? tierFor(last.priceUsd, settings.dropThreshold) : 'bulk';
-  const showCamera = active && settings.liveCamera && Platform.OS !== 'web' && perm?.granted;
+  const showCamera = active && Platform.OS !== 'web' && perm?.granted;
   const confettiKind = drop ? (settings.confetti === 'auto' ? AUTO_CONFETTI[drop.tier] : settings.confetti) : 'mana';
+
+  // what the frame shows: gold while looking, blue once a card is being read / has been read
+  const ph = scanning ? 'reading' : engine.phase;
+  const SCAN_BLUE = '#4DA8FF';
+  const frameColor = ph === 'reading' || ph === 'locked' || ph === 'hold' ? SCAN_BLUE : ph === 'unsure' ? t.value : t.accent;
+  const status =
+    !cameraMode
+      ? Platform.OS === 'web'
+        ? 'Browser preview: demo cards (the phone app uses the camera)'
+        : perm && !perm.granted
+        ? 'DropScan needs the camera to read your cards'
+        : 'Starting the camera…'
+      : ph === 'reading'
+      ? 'Reading…'
+      : ph === 'locked'
+      ? 'Got it. Next card!'
+      : ph === 'hold'
+      ? 'Swap in the next card'
+      : ph === 'unsure'
+      ? "Can't make it out. Hold it flat, fill the frame"
+      : ph === 'off'
+      ? 'Auto is off. Touch the orb to scan'
+      : 'Looking for a card…';
 
   return (
     <View style={{ flex: 1 }}>
@@ -238,52 +287,82 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
           setFinderW(e.nativeEvent.layout.width);
         }}>
         {showCamera ? (
-          <CameraView style={StyleSheet.absoluteFill} facing="back" />
+          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" animateShutter={false} mute autofocus="on" />
         ) : (
           <LinearGradient colors={[alpha(t.orb[2], 0.9), t.bg, alpha(t.orb[2], 0.6)]} style={StyleSheet.absoluteFill} />
         )}
-        <View style={[StyleSheet.absoluteFill, { backgroundColor: '#00000059' }]} />
-        {finderH ? <MagicCircle t={t} size={Math.min(finderW * 0.98, finderH * 1.08)} active={scanning} /> : null}
+        {/* darken everything except the card window */}
+        {finderH ? (
+          <>
+            <View pointerEvents="none" style={[s.shade, { top: 0, left: 0, right: 0, height: cardRect.y - 4 }]} />
+            <View pointerEvents="none" style={[s.shade, { top: cardRect.y + cardRect.h + 4, left: 0, right: 0, bottom: 0 }]} />
+            <View pointerEvents="none" style={[s.shade, { top: cardRect.y - 4, left: 0, width: cardRect.x - 4, height: cardRect.h + 8 }]} />
+            <View pointerEvents="none" style={[s.shade, { top: cardRect.y - 4, right: 0, width: cardRect.x - 4, height: cardRect.h + 8 }]} />
+          </>
+        ) : null}
+        {finderH ? <MagicCircle t={t} size={Math.min(finderW * 0.98, finderH * 1.08)} active={ph === 'reading'} /> : null}
         <View style={{ width: CARD_W + 30, height: CARD_W * 1.4 + 30, alignItems: 'center', justifyContent: 'center' }}>
-          <View style={[s.corner, { top: 0, left: 0 }]}>
-            <Corner color={scanning ? t.good : t.accent} />
-          </View>
-          <View style={[s.corner, { top: 0, right: 0, transform: [{ rotate: '90deg' }] }]}>
-            <Corner color={scanning ? t.good : t.accent} />
-          </View>
-          <View style={[s.corner, { bottom: 0, right: 0, transform: [{ rotate: '180deg' }] }]}>
-            <Corner color={scanning ? t.good : t.accent} />
-          </View>
-          <View style={[s.corner, { bottom: 0, left: 0, transform: [{ rotate: '270deg' }] }]}>
-            <Corner color={scanning ? t.good : t.accent} />
-          </View>
+          {[0, 90, 180, 270].map((r) => (
+            <View key={r} style={[s.corner, r === 0 && { top: 0, left: 0 }, r === 90 && { top: 0, right: 0 }, r === 180 && { bottom: 0, right: 0 }, r === 270 && { bottom: 0, left: 0 }, { transform: [{ rotate: `${r}deg` }] }]}>
+              <Corner color={frameColor} />
+            </View>
+          ))}
+          {/* the blue outline around a card that's been found */}
+          {cameraMode && (ph === 'reading' || ph === 'locked' || ph === 'hold') ? (
+            <View
+              pointerEvents="none"
+              style={{
+                position: 'absolute',
+                width: CARD_W + 6,
+                height: CARD_W * 1.4 + 6,
+                borderRadius: CARD_W * 0.055,
+                borderWidth: ph === 'reading' ? 2 : 3,
+                borderStyle: ph === 'reading' ? 'dashed' : 'solid',
+                borderColor: SCAN_BLUE,
+                shadowColor: SCAN_BLUE,
+                shadowOpacity: 0.9,
+                shadowRadius: 14,
+                elevation: 10,
+              }}
+            />
+          ) : null}
 
           {last && !scanning && lastTier !== 'bulk' ? <RarityBurst key={'rb' + last.uid} color={TIER_META[lastTier].color} size={CARD_W * 2.2} strength={lastTier === 'jackpot' ? 2 : 1} /> : null}
-          {last && !scanning ? (
+          {!cameraMode && last && !scanning ? (
             <Animated.View style={{ opacity: cardOp, transform: [{ perspective: 900 }, { scale: cardScale }, { rotateY: cardRot }] }}>
               <CardArt card={last} width={CARD_W} zoomable glow={lastTier !== 'bulk' ? TIER_META[lastTier].color : undefined} />
             </Animated.View>
-          ) : !scanning ? (
+          ) : !cameraMode && !scanning ? (
             <View style={{ alignItems: 'center', paddingHorizontal: 18 }}>
               <Rune name="algiz" size={34} color={t.dim} />
               <Txt v="flavor" style={{ textAlign: 'center', marginTop: 10 }}>
-                Hold a card still inside the frame, then touch the orb.
+                {perm && !perm.granted && Platform.OS !== 'web' ? 'Allow the camera and DropScan reads each card as you hold it here.' : 'Hold a card still inside the frame, then touch the orb.'}
               </Txt>
+              {perm && !perm.granted && Platform.OS !== 'web' ? <Btn title="Allow camera" style={{ marginTop: 12 }} onPress={requestPerm} /> : null}
             </View>
           ) : null}
-          {scanning && (
+          {!cameraMode && scanning && (
             <Animated.View style={[s.beam, { transform: [{ translateY: beamY }] }]}>
               <LinearGradient colors={['transparent', alpha(t.accent, 0.5), t.orb[0], alpha(t.accent, 0.5), 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1 }} />
             </Animated.View>
           )}
         </View>
+
+        {/* last identified card, tucked in the corner so the camera stays clear */}
+        {cameraMode && last ? (
+          <Animated.View style={[s.thumb, { opacity: cardOp, transform: [{ scale: cardScale }] }]}>
+            <CardArt card={last} width={58} zoomable glow={lastTier !== 'bulk' ? TIER_META[lastTier].color : SCAN_BLUE} />
+          </Animated.View>
+        ) : null}
+
         {/* reveal flash */}
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: t.orb[0], opacity: reveal }]} />
-        {scanning && (
-          <Txt v="label" color={t.accent} style={s.reading}>
-            READING THE CARD…
+        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: SCAN_BLUE, opacity: reveal }]} />
+        <View pointerEvents="none" style={[s.statusPill, { borderColor: alpha(frameColor, 0.7) }]}>
+          <View style={[s.statusDot, { backgroundColor: frameColor }]} />
+          <Txt v="bodyBold" style={{ fontSize: 12 }} color={t.ink}>
+            {status}
           </Txt>
-        )}
+        </View>
       </View>
 
       {/* the reading */}
@@ -335,7 +414,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
         <View style={{ alignItems: 'center' }}>
           <Orb t={t} size={124} casting={scanning} onPress={doScan} />
           <Txt v="label" color={scanning ? t.accent : t.faded} style={{ fontSize: 9, marginTop: -8 }}>
-            {scanning ? 'READING…' : 'TOUCH TO SCAN'}
+            {scanning ? 'READING…' : cameraMode && settings.autoScan ? 'AUTO · TAP TO FORCE' : 'TOUCH TO SCAN'}
           </Txt>
         </View>
         <Pressable onPress={() => session.length && setSaveOpen(true)} style={[s.side, { borderColor: t.line, opacity: session.length ? 1 : 0.4 }]}>
@@ -516,6 +595,10 @@ const s = StyleSheet.create({
   vial: { width: 6, height: 12, borderRadius: 3 },
   finder: { flex: 1, marginHorizontal: 14, marginTop: 10, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 1, minHeight: 190 },
   corner: { position: 'absolute', width: 30, height: 30 },
+  shade: { position: 'absolute', backgroundColor: '#00000073' },
+  thumb: { position: 'absolute', top: 10, left: 10 },
+  statusPill: { position: 'absolute', bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#000000A6', borderWidth: 1, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
+  statusDot: { width: 7, height: 7, borderRadius: 4 },
   beam: { position: 'absolute', top: 15, left: 8, right: 8, height: 4 },
   reading: { position: 'absolute', bottom: 10, letterSpacing: 3 },
   result: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingTop: 10, height: 82 },

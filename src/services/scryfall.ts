@@ -16,6 +16,9 @@ const HEADERS: Record<string, string> =
     : { Accept: 'application/json', 'User-Agent': 'DropScanMTG/1.0' };
 
 let lastCall = 0;
+export async function scryGet(path: string, body?: any): Promise<any> {
+  return get(path, body);
+}
 async function get(path: string, body?: any): Promise<any> {
   const wait = Math.max(0, lastCall + 110 - Date.now());
   if (wait) await new Promise((r) => setTimeout(r, wait));
