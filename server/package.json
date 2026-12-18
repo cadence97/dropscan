@@ -1,0 +1,12 @@
+{
+  "name": "dropscan-server",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prices": "node build-prices.mjs ../prices-out",
+    "deploy:oracle": "wrangler deploy"
+  },
+  "dependencies": {
+    "stream-json": "^1.9.1"
+  }
+}

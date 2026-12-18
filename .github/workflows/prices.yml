@@ -1,0 +1,25 @@
+# Daily price feed for DropScan (Card Kingdom retail/buylist, Cardsphere, Mana Pool).
+# Setup once: repo Settings → Pages → Source: "GitHub Actions". Then your feed URL is
+#   https://<your-github-name>.github.io/<this-repo>/
+name: price feed
+on:
+  schedule:
+    - cron: '17 9 * * *'   # daily, after MTGJSON's nightly build
+  workflow_dispatch: {}
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with: { node-version: 22 }
+      - run: npm install --prefix server
+      - run: node server/build-prices.mjs prices-out
+      - uses: actions/upload-pages-artifact@v3
+        with: { path: prices-out }
+      - id: deploy
+        uses: actions/deploy-pages@v4

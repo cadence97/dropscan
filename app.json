@@ -1,25 +1,40 @@
 {
   "expo": {
-    "name": "mtg-scanner",
-    "slug": "mtg-scanner",
+    "name": "DropScan",
+    "slug": "dropscan",
     "version": "1.0.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "dark",
+    "backgroundColor": "#0D0A07",
     "ios": {
-      "supportsTablet": true
+      "supportsTablet": false,
+      "bundleIdentifier": "com.dropscan.mtg"
     },
     "android": {
+      "package": "com.dropscan.mtg",
+      "versionCode": 1,
       "adaptiveIcon": {
-        "backgroundColor": "#E6F4FE",
+        "backgroundColor": "#0D0A07",
         "foregroundImage": "./assets/android-icon-foreground.png",
         "backgroundImage": "./assets/android-icon-background.png",
         "monochromeImage": "./assets/android-icon-monochrome.png"
       },
+      "permissions": ["android.permission.CAMERA", "android.permission.POST_NOTIFICATIONS", "android.permission.VIBRATE"],
+      "blockedPermissions": ["android.permission.RECORD_AUDIO"],
       "predictiveBackGestureEnabled": false
     },
+    "plugins": [
+      ["expo-camera", { "cameraPermission": "DropScan uses the camera to read your Magic cards.", "recordAudioAndroid": false }],
+      ["expo-notifications", { "color": "#D1A651" }],
+      ["expo-splash-screen", { "image": "./assets/splash-icon.png", "imageWidth": 220, "resizeMode": "contain", "backgroundColor": "#0D0A07" }],
+      "expo-font"
+    ],
     "web": {
       "favicon": "./assets/favicon.png"
+    },
+    "extra": {
+      "testBuild": true
     }
   }
 }

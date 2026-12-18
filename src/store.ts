@@ -1,0 +1,354 @@
+import { create } from 'zustand';
+import { persist, createJSONStorage } from 'zustand/middleware';
+import AsyncStorage from '@react-native-async-storage/async-storage';
+import { ScannedCard, Collection, Deck, DeckFormat, ChatMsg, Condition, ConfettiKind, PriceAlert, SetInfo } from './types';
+import { dayKey, yesterdayKey, questsFor, streakMult, QuestStat } from './services/quests';
+import type { ThemeId } from './theme';
+import { activeSource, currencyOf, Currency, pick, PriceMap, setActiveSource, SourceId } from './services/priceSources';
+import { uid } from './services/scryfall';
+
+export const FREE_SCANS = 10;
+export const UNLIMITED_MS = 30 * 60 * 1000;
+export const AD_SECONDS = 15;
+
+const COLL_COLORS = ['#C9A24A', '#7FA7C9', '#9BBF6A', '#B86A5A', '#9B7FC0', '#D08B4A', '#6FB3A8'];
+
+export const CONDITION_MULT: Record<Condition, number> = { NM: 1, LP: 0.85, MP: 0.7, HP: 0.5, DMG: 0.3 };
+
+/** Recompute price from finish + condition. Call after any edit. */
+export function withPrice(c: ScannedCard): ScannedCard {
+  if (c.prices) {
+    const p = pick(c.prices, activeSource());
+    c = { ...c, priceNonfoil: p.n, priceFoil: p.f, priceFrom: p.from };
+  }
+  const base = c.foil ? c.priceFoil ?? c.priceNonfoil : c.priceNonfoil ?? c.priceFoil;
+  const m = CONDITION_MULT[c.condition ?? 'NM'];
+  return { ...c, priceUsd: base == null ? null : Math.round(base * m * 100) / 100 };
+}
+
+export interface Settings {
+  bulkPaid: number; // $ paid for the lot
+  bulkCount: number; // cards in the lot
+  dropThreshold: number; // $ value that triggers a drop
+  premium: boolean;
+  boostDrops: boolean; // testing helper
+  liveCamera: boolean;
+  haptics: boolean;
+  autoScan: boolean;
+  aiEndpoint: string; // your Cloudflare Worker URL (see /server)
+  geminiKey: string; // testing only: direct key, stored on device
+  theme: ThemeId;
+  confetti: 'auto' | ConfettiKind;
+  priceWatch: boolean;
+  watchPct: number; // alert when a card rises this % above its baseline
+  priceSource: SourceId;
+  priceFeedUrl: string; // your hosted MTGJSON shards (server/build-prices.mjs)
+  seenTour: boolean;
+  sound: boolean;
+  uiSounds: boolean;
+  soundVolume: number; // 0..1
+}
+
+interface State {
+  settings: Settings;
+  session: ScannedCard[];
+  sessionStarted: number;
+  freeUsed: number;
+  unlimitedUntil: number;
+  xp: number;
+  lifetimeScans: number;
+  lifetimeValue: number;
+  lifetimeByCur: Partial<Record<Currency, number>>; // value found, kept per currency so € and $ never mix
+  bestDrop: ScannedCard | null;
+  collections: Collection[];
+  decks: Deck[];
+  chat: ChatMsg[];
+  daily: { day: string; counts: Record<QuestStat, number>; claimed: string[] };
+  streak: { count: number; best: number; lastDay: string };
+  alerts: PriceAlert[];
+  lastPriceCheck: number;
+  sets: Record<string, SetInfo>;
+
+  setSettings: (s: Partial<Settings>) => void;
+  // gating
+  needsAd: () => boolean;
+  grantUnlimited: () => void;
+  // session
+  addScan: (c: ScannedCard, xp: number) => void;
+  toggleFoil: (uid: string) => void;
+  updateScan: (uid: string, next: ScannedCard) => void;
+  removeScan: (uid: string) => void;
+  clearSession: () => void;
+  // collections
+  createCollection: (name: string) => string;
+  deleteCollection: (id: string) => void;
+  renameCollection: (id: string, name: string) => void;
+  addToCollections: (ids: string[], cards: ScannedCard[]) => void;
+  removeFromCollection: (collId: string, cardUid: string) => void;
+  // decks
+  createDeck: (name: string, format: DeckFormat) => string;
+  deleteDeck: (id: string) => void;
+  setDeckQty: (deckId: string, card: ScannedCard, qty: number) => void;
+  // chat
+  pushChat: (m: ChatMsg) => void;
+  clearChat: () => void;
+  resetAll: () => void;
+  // quests + streak
+  bump: (stat: QuestStat, n?: number) => void;
+  claimQuest: (id: string) => number; // returns XP granted
+  // price watch
+  applyPrices: (prices: Record<string, PriceMap>, silent?: boolean) => PriceAlert[];
+  setPriceSource: (src: SourceId) => void;
+  markAlertsSeen: () => void;
+  clearAlerts: () => void;
+  cacheSets: (s: SetInfo[]) => void;
+}
+
+const zeroCounts = (): Record<QuestStat, number> => ({ scans: 0, drops: 0, foils: 0, files: 0, fixes: 0, value: 0 });
+
+const initial = {
+  settings: {
+    bulkPaid: 20,
+    bulkCount: 1000,
+    dropThreshold: 1,
+    premium: false,
+    boostDrops: true,
+    liveCamera: true,
+    haptics: true,
+    autoScan: false,
+    aiEndpoint: '',
+    geminiKey: '',
+    theme: 'tome',
+    confetti: 'auto',
+    priceWatch: true,
+    watchPct: 20,
+    priceSource: 'auto',
+    priceFeedUrl: '',
+    seenTour: false,
+    sound: true,
+    uiSounds: false,
+    soundVolume: 0.8,
+  } as Settings,
+  session: [] as ScannedCard[],
+  sessionStarted: Date.now(),
+  freeUsed: 0,
+  unlimitedUntil: 0,
+  xp: 0,
+  lifetimeScans: 0,
+  lifetimeValue: 0,
+  lifetimeByCur: {} as Partial<Record<Currency, number>>,
+  bestDrop: null as ScannedCard | null,
+  collections: [] as Collection[],
+  decks: [] as Deck[],
+  chat: [] as ChatMsg[],
+  daily: { day: '', counts: zeroCounts(), claimed: [] as string[] },
+  streak: { count: 0, best: 0, lastDay: '' },
+  alerts: [] as PriceAlert[],
+  lastPriceCheck: 0,
+  sets: {} as Record<string, SetInfo>,
+};
+
+export const printKey = (c: ScannedCard) => `${c.id}|${c.foil ? 'f' : 'n'}`;
+
+export const useStore = create<State>()(
+  persist(
+    (set, get) => ({
+      ...initial,
+      setSettings: (s) => set({ settings: { ...get().settings, ...s } }),
+
+      needsAd: () => {
+        const { settings, freeUsed, unlimitedUntil } = get();
+        if (settings.premium) return false;
+        if (Date.now() < unlimitedUntil) return false;
+        return freeUsed >= FREE_SCANS;
+      },
+      grantUnlimited: () => set({ unlimitedUntil: Date.now() + UNLIMITED_MS, freeUsed: FREE_SCANS }),
+
+      addScan: (c, xp) => {
+        const s = get();
+        const inUnlimited = Date.now() < s.unlimitedUntil;
+        const best = !s.bestDrop || (c.priceUsd ?? 0) > (s.bestDrop.priceUsd ?? 0) ? c : s.bestDrop;
+        set({
+          session: [c, ...s.session],
+          freeUsed: s.settings.premium || inUnlimited ? s.freeUsed : s.freeUsed + 1,
+          xp: s.xp + xp,
+          lifetimeScans: s.lifetimeScans + 1,
+          lifetimeValue: s.lifetimeValue + (c.priceUsd ?? 0),
+          lifetimeByCur: { ...s.lifetimeByCur, [currencyOf(activeSource())]: (s.lifetimeByCur[currencyOf(activeSource())] ?? 0) + (c.priceUsd ?? 0) },
+          bestDrop: best,
+        });
+        const g = get();
+        g.bump('scans');
+        g.bump('value', c.priceUsd ?? 0);
+        if ((c.priceUsd ?? 0) >= s.settings.dropThreshold) g.bump('drops');
+        if (c.foil) g.bump('foils');
+      },
+      toggleFoil: (u) => set({ session: get().session.map((c) => (c.uid !== u ? c : withPrice({ ...c, foil: !c.foil }))) }),
+      updateScan: (u, next) => {
+        set({ session: get().session.map((c) => (c.uid !== u ? c : withPrice({ ...next, uid: c.uid, scannedAt: c.scannedAt }))) });
+        get().bump('fixes');
+      },
+      removeScan: (u) => set({ session: get().session.filter((c) => c.uid !== u) }),
+      clearSession: () => set({ session: [], sessionStarted: Date.now() }),
+
+      createCollection: (name) => {
+        const id = uid();
+        const cols = get().collections;
+        set({
+          collections: [
+            ...cols,
+            { id, name: name.trim() || 'New Collection', color: COLL_COLORS[cols.length % COLL_COLORS.length], createdAt: Date.now(), cards: [] },
+          ],
+        });
+        return id;
+      },
+      deleteCollection: (id) => set({ collections: get().collections.filter((c) => c.id !== id) }),
+      renameCollection: (id, name) =>
+        set({ collections: get().collections.map((c) => (c.id === id ? { ...c, name } : c)) }),
+      addToCollections: (ids, cards) => {
+        set({
+          collections: get().collections.map((col) =>
+            ids.includes(col.id)
+              ? { ...col, cards: [...cards.map((c) => ({ ...c, uid: uid(), watchBase: c.priceUsd })), ...col.cards] }
+              : col
+          ),
+        });
+        get().bump('files');
+      },
+      removeFromCollection: (collId, cardUid) =>
+        set({
+          collections: get().collections.map((col) =>
+            col.id === collId ? { ...col, cards: col.cards.filter((c) => c.uid !== cardUid) } : col
+          ),
+        }),
+
+      createDeck: (name, format) => {
+        const id = uid();
+        set({ decks: [...get().decks, { id, name: name.trim() || 'New Deck', format, createdAt: Date.now(), entries: [] }] });
+        return id;
+      },
+      deleteDeck: (id) => set({ decks: get().decks.filter((d) => d.id !== id) }),
+      setDeckQty: (deckId, card, qty) =>
+        set({
+          decks: get().decks.map((d) => {
+            if (d.id !== deckId) return d;
+            const key = printKey(card);
+            const rest = d.entries.filter((e) => e.key !== key);
+            if (qty <= 0) return { ...d, entries: rest };
+            const existing = d.entries.find((e) => e.key === key);
+            return existing
+              ? { ...d, entries: d.entries.map((e) => (e.key === key ? { ...e, qty } : e)) }
+              : { ...d, entries: [...rest, { key, card, qty }] };
+          }),
+        }),
+
+      pushChat: (m) => set({ chat: [...get().chat, m].slice(-60) }),
+      clearChat: () => set({ chat: [] }),
+      resetAll: () => set({ ...initial, sessionStarted: Date.now() }),
+
+      bump: (stat, n = 1) => {
+        const today = dayKey();
+        let { daily, streak } = get();
+        if (daily.day !== today) daily = { day: today, counts: zeroCounts(), claimed: [] };
+        if (stat === 'scans' && streak.lastDay !== today) {
+          const count = streak.lastDay === yesterdayKey() ? streak.count + 1 : 1;
+          streak = { count, best: Math.max(streak.best, count), lastDay: today };
+        }
+        set({ daily: { ...daily, counts: { ...daily.counts, [stat]: daily.counts[stat] + n } }, streak });
+      },
+      claimQuest: (id) => {
+        const { daily, streak, xp } = get();
+        if (daily.day !== dayKey() || daily.claimed.includes(id)) return 0;
+        const q = questsFor(daily.day).find((x) => x.id === id);
+        if (!q || daily.counts[q.stat] < q.goal) return 0;
+        const gain = Math.round(q.xp * streakMult(streak.count));
+        set({ xp: xp + gain, daily: { ...daily, claimed: [...daily.claimed, id] } });
+        return gain;
+      },
+
+      setPriceSource: (src) => {
+        setActiveSource(src);
+        const re = (c: ScannedCard) => {
+          const n = withPrice(c);
+          return { ...n, watchBase: n.priceUsd }; // new currency, new baseline
+        };
+        const s = get();
+        set({
+          settings: { ...s.settings, priceSource: src },
+          session: s.session.map(re),
+          collections: s.collections.map((col) => ({ ...col, cards: col.cards.map(re) })),
+          decks: s.decks.map((d) => ({ ...d, entries: d.entries.map((e) => ({ ...e, card: withPrice(e.card) })) })),
+          bestDrop: s.bestDrop ? withPrice(s.bestDrop) : null,
+        });
+      },
+      applyPrices: (prices, silent = false) => {
+        const { settings, collections, alerts } = get();
+        const fresh: PriceAlert[] = [];
+        const alerted = new Set<string>();
+        const cols = collections.map((col) => ({
+          ...col,
+          cards: col.cards.map((c) => {
+            const p = prices[c.id];
+            if (!p) return c;
+            const next = withPrice({ ...c, prices: { ...(c.prices ?? {}), ...p } });
+            const base = c.watchBase ?? c.priceUsd;
+            const now = next.priceUsd;
+            const key = `${c.id}|${c.foil}`;
+            // ignore penny noise: needs to be worth 50c and up by the set %
+            if (!silent && settings.priceWatch && base && now && now >= 0.5 && now >= base * (1 + settings.watchPct / 100)) {
+              if (!alerted.has(key)) {
+                alerted.add(key);
+                fresh.push({ id: uid(), cardId: c.id, name: c.name, setCode: c.setCode, foil: c.foil, image: c.image, from: base, to: now, at: Date.now(), seen: false });
+              }
+              return { ...next, watchBase: now }; // next alert needs another full jump
+            }
+            return { ...next, watchBase: base };
+          }),
+        }));
+        // the open pile picks up new prices too (no alerts for unfiled cards)
+        const session = get().session.map((c) => (prices[c.id] ? withPrice({ ...c, prices: { ...(c.prices ?? {}), ...prices[c.id] } }) : c));
+        set({ collections: cols, session, alerts: [...fresh, ...alerts].slice(0, 50), lastPriceCheck: silent ? get().lastPriceCheck : Date.now() });
+        return fresh;
+      },
+      markAlertsSeen: () => set({ alerts: get().alerts.map((a) => ({ ...a, seen: true })) }),
+      clearAlerts: () => set({ alerts: [] }),
+      cacheSets: (list) => {
+        const sets = { ...get().sets };
+        list.forEach((x) => (sets[x.code] = x));
+        set({ sets });
+      },
+    }),
+    {
+      name: 'dropscan-v1',
+      version: 2,
+      storage: createJSONStorage(() => AsyncStorage),
+      // keep old saves working when new settings appear
+      merge: (persisted: any, current) => ({
+        ...current,
+        ...persisted,
+        settings: { ...current.settings, ...(persisted?.settings ?? {}) },
+        lifetimeByCur: persisted?.lifetimeByCur ?? (persisted?.lifetimeValue ? { USD: persisted.lifetimeValue } : {}),
+      }),
+      migrate: (p: any) => p,
+      onRehydrateStorage: () => (state) => {
+        if (state) setActiveSource(state.settings.priceSource ?? 'auto');
+      },
+    }
+  )
+);
+
+/** Per-card cost from the bulk-buy setting. */
+export const costPerCard = (s: Settings) => (s.bulkCount > 0 ? s.bulkPaid / s.bulkCount : 0);
+
+/** Level curve: each level needs a bit more XP. */
+export function levelInfo(xp: number) {
+  let lvl = 1;
+  let need = 50;
+  let rest = xp;
+  while (rest >= need) {
+    rest -= need;
+    lvl++;
+    need = Math.round(need * 1.25);
+  }
+  return { level: lvl, into: rest, need, pct: rest / need };
+}
