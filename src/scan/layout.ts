@@ -102,3 +102,20 @@ export function borderFrom(rgb: number[] | null): 'white' | 'black' | null {
   if (lum < 75) return 'black';
   return null;
 }
+
+/**
+ * Smallest 4:3 photo size that still has plenty of detail for the text reader
+ * (long side ≥ 1600 px). Full 12 MP photos take several times longer to save and
+ * decode, for no gain in accuracy.
+ */
+export function pickPictureSize(sizes: string[] | undefined): string | undefined {
+  const parsed = (sizes ?? [])
+    .map((s) => {
+      const m = /^(\d+)x(\d+)$/.exec(s);
+      return m ? { s, a: Math.max(+m[1], +m[2]), b: Math.min(+m[1], +m[2]) } : null;
+    })
+    .filter((x): x is { s: string; a: number; b: number } => !!x && Math.abs(x.a / x.b - 4 / 3) < 0.02);
+  if (!parsed.length) return undefined;
+  const big = parsed.filter((x) => x.a >= 1600).sort((x, y) => x.a - y.a);
+  return (big[0] ?? parsed.sort((x, y) => y.a - x.a)[0]).s;
+}

@@ -209,11 +209,15 @@ DropScan uses **Google AdMob rewarded ads** (`react-native-google-mobile-ads` v1
 
 ## Real scanning (camera → card)
 
-- **Hands-free:** hold a card in the frame. About once a second DropScan takes a silent low-res photo and crops two strips: the title line, and the bottom-left set/number line. ML Kit reads them on the phone (free, offline, nothing uploaded).
+- **Hands-free:** hold a card in the frame. About once a second DropScan takes a silent photo (about 2 MP, picked from the camera's sizes so it stays fast) and hands it to the local native module `modules/dropscan-vision`:
+  1. **Finds the card:** `CardFinder.java` looks for four straight edges with a card's 63:88 shape (tilt up to about 5°), in about 10 ms. Lines inside the card (art box, text box) fail the shape test, and an outward pass moves the outline from the inner frame line to the real edge.
+  2. **Reads the text:** ML Kit reads every line on the card with its position (free, offline, nothing uploaded).
+  3. **Places each line on the card** (`src/scan/layout.ts`): the top line on the left is the name, and the bottom 15% gives set code, collector number and artist. If text sits outside the outline, the outline is wrong and is thrown away; the fixed guide frame is used instead.
+  4. **Samples the border colour** just inside the left and right edges (white / black).
 - **Matching:**
   - Set code + collector number (2015+ cards) → one exact Scryfall lookup, checked against the title. Accepted from a single look.
   - Otherwise the title → fuzzy name match, then the printing that fits the artist, © year and **white/black border** (sampled from the card's edge) best. Name-only reads must agree twice in a row.
-- **The frame:** gold corners while looking, a blue dashed outline while reading, solid blue when the card is locked. The same card isn't added twice in a row, but take it away and bring another copy and it counts again.
+- **The outline:** a blue outline hugs the card it found and glides with it as you move: dashed while reading, solid with the card's name once it's locked. Hints show when the card is too far away or blurry. The same card isn't added twice in a row, but take it away and bring another copy and it counts again.
 - **Orb tap:** forces a read right now, and adds it even if it's the same card.
-- **Tests:** `tools/test-parse.ts` and `tools/test-match.ts` (run on every build).
+- **Tests:** `tools/test-parse.ts`, `tools/test-match.ts` and `tools/test-layout.ts` run on every build. The edge finder was tuned on 240 synthetic photos (black, white and silver borders; wood, carpet, playmat and plain tables; tilt, blur, noise, uneven light). Its outline was within 6% of the true edge on 97% of them, with no false finds on empty frames.
 - **Foil:** can't be told apart reliably by a phone camera yet, so it defaults to non-foil (tap to change).

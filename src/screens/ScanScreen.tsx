@@ -20,7 +20,7 @@ import AmendSheet from '../components/AmendSheet';
 import Orb from '../components/Orb';
 import MagicCircle from '../components/MagicCircle';
 import { useAutoScanner } from '../scan/useAutoScanner';
-import { ocrAvailable } from '../scan/capture';
+import { ocrAvailable, pickPictureSize } from '../scan/capture';
 import RollingNumber from '../components/RollingNumber';
 import FloatUp from '../components/FloatUp';
 import RarityBurst from '../components/RarityBurst';
@@ -115,7 +115,16 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
 
   // ---- real scanning (camera + on-device OCR) ----
   const camRef = useRef<CameraView>(null);
+  const [camReady, setCamReady] = useState(false);
+  const [picSize, setPicSize] = useState<string | undefined>(undefined);
   const cameraMode = Platform.OS !== 'web' && ocrAvailable && !!perm?.granted;
+  const onCamReady = useCallback(async () => {
+    setCamReady(true);
+    try {
+      const size = pickPictureSize(await camRef.current?.getAvailablePictureSizesAsync());
+      if (size) setPicSize(size);
+    } catch {}
+  }, []);
   const cardRect = { x: (finderW - CARD_W) / 2, y: (finderH - CARD_W * 1.4) / 2, w: CARD_W, h: CARD_W * 1.4 };
 
   /** A card was identified (or demo-scanned): add it and celebrate. Returns false if out of scans. */
@@ -145,7 +154,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
     cam: camRef,
     finder: { w: finderW, h: finderH },
     card: cardRect,
-    enabled: cameraMode && active && settings.autoScan && !adOpen && !saveOpen && !amend && !bulkOpen && !questOpen,
+    enabled: cameraMode && camReady && active && settings.autoScan && !adOpen && !saveOpen && !amend && !bulkOpen && !questOpen,
     onCard: (c) => commit(c, false),
   });
 
@@ -187,6 +196,9 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
 
   const lastTier = last ? tierFor(last.priceUsd, settings.dropThreshold) : 'bulk';
   const showCamera = active && Platform.OS !== 'web' && perm?.granted;
+  useEffect(() => {
+    if (!showCamera) setCamReady(false);
+  }, [showCamera]);
   const confettiKind = drop ? (settings.confetti === 'auto' ? AUTO_CONFETTI[drop.tier] : settings.confetti) : 'mana';
 
   // what the frame shows: gold while looking, blue once a card is being read / has been read
@@ -293,7 +305,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
           setFinderW(e.nativeEvent.layout.width);
         }}>
         {showCamera ? (
-          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" ratio="4:3" animateShutter={false} mute autofocus="on" />
+          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" ratio="4:3" pictureSize={picSize} onCameraReady={onCamReady} animateShutter={false} mute autofocus="on" />
         ) : (
           <LinearGradient colors={[alpha(t.orb[2], 0.9), t.bg, alpha(t.orb[2], 0.6)]} style={StyleSheet.absoluteFill} />
         )}

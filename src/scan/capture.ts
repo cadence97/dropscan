@@ -60,3 +60,5 @@ export async function look(cam: CameraView, finder: { w: number; h: number }, gu
     } catch {}
   }
 }
+
+export { pickPictureSize } from './layout';

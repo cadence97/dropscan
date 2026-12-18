@@ -1,5 +1,5 @@
 /* Layout tests: which lines are the name and the footer, on straight and tilted cards. */
-import { borderFrom, cardCoords, readRegions, rectQuad, textFits } from '../src/scan/layout';
+import { borderFrom, pickPictureSize, cardCoords, readRegions, rectQuad, textFits } from '../src/scan/layout';
 import { cluesFrom } from '../src/scan/parse';
 import type { VisionLine } from '../modules/dropscan-vision';
 
@@ -76,6 +76,10 @@ ok('point mapping inside', (() => { const { u, v } = cardCoords(rectQuad({ x: 0,
 ok('white border', borderFrom([231, 229, 222]) === 'white');
 ok('black border', borderFrom([22, 20, 25]) === 'black');
 ok('coloured frame is not a border', borderFrom([200, 60, 40]) === null);
+
+ok('photo size: smallest 4:3 >= 1600', pickPictureSize(['4032x3024', '1920x1080', '2048x1536', '1600x1200', '640x480']) === '1600x1200');
+ok('photo size: falls back to largest 4:3', pickPictureSize(['1280x960', '640x480', '1920x1080']) === '1280x960');
+ok('photo size: none listed', pickPictureSize([]) === undefined);
 
 console.log(fail ? `\n${fail} FAILED` : '\nall layout tests passed');
 process.exit(fail ? 1 : 0);
