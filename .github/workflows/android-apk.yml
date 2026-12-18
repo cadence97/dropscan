@@ -30,7 +30,7 @@ jobs:
           set -o pipefail
           ./gradlew assembleRelease --no-daemon -PreactNativeArchitectures=arm64-v8a,armeabi-v7a 2>&1 | tee ../gradle.log || {
             # surface the real error as a public annotation (logs need a login; annotations don't)
-            msg=$(grep -E "^e: |error:|What went wrong|> |FAILURE" -A3 ../gradle.log | grep -v "^--$" | head -60 | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+            msg=$( (grep -E "^e: |^ERROR|error: " ../gradle.log | head -25; grep -A25 "What went wrong" ../gradle.log | head -40) | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
             echo "::error title=Gradle build failed::$msg"
             exit 1
           }
