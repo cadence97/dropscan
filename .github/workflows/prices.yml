@@ -3,8 +3,10 @@
 #   https://<your-github-name>.github.io/<this-repo>/
 name: price feed
 on:
-  schedule:
-    - cron: '17 9 * * *'   # daily, after MTGJSON's nightly build
+  # Manual for now so it doesn't fail before Pages is switched on.
+  # Once Pages is set up, uncomment the schedule to refresh daily.
+  # schedule:
+  #   - cron: '17 9 * * *'   # daily, after MTGJSON's nightly build
   workflow_dispatch: {}
 permissions:
   contents: read
