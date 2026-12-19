@@ -3,8 +3,8 @@ server/node_modules/
 .expo/
 dist/
 web-build/
-android/
-ios/
+/android/
+/ios/
 prices-out/
 *.apk
 *.aab
