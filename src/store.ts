@@ -94,6 +94,8 @@ interface State {
   updateInCollection: (collId: string, cardUid: string, card: ScannedCard) => void;
   /** fill in details (border, language…) on stored cards, matched by Scryfall id */
   patchCards: (byId: Record<string, Partial<ScannedCard>>) => void;
+  /** mark a copy as bought as a single (wherever it is) */
+  setSingle: (uid: string, single: boolean) => void;
   // decks
   createDeck: (name: string, format: DeckFormat) => string;
   deleteDeck: (id: string) => void;
@@ -227,6 +229,10 @@ export const useStore = create<State>()(
           ),
         });
         get().bump('files');
+      },
+      setSingle: (uid, single) => {
+        const f = (x: ScannedCard) => (x.uid === uid ? { ...x, single } : x);
+        set({ collections: get().collections.map((c) => ({ ...c, cards: c.cards.map(f) })), session: get().session.map(f) });
       },
       patchCards: (byId) =>
         set({

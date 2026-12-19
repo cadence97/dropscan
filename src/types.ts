@@ -41,6 +41,8 @@ export interface ScannedCard {
   borderColor?: string; // 'black' | 'white' | 'borderless' | 'silver' | 'gold'
   frame?: string; // '1993' | '1997' | '2003' | '2015' | 'future'
   year?: number;
+  /** ticked when this copy was bought on its own, not pulled from bulk (kept out of Best hits) */
+  single?: boolean;
   /** the art alone, for matching the printing by its picture */
   artCrop?: string;
 }

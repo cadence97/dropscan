@@ -1,5 +1,10 @@
 # DropScan changelog
 
+## 1.4.1 (beta)
+- New app icon: five colour gems around a spark inside the orb.
+- Best hits: your most valuable cards across every collection.
+- Tick "single" on cards you bought on their own: they leave Best hits (see them under Singles).
+
 ## 1.4.0 (beta)
 - Faster scanning: reads frames straight from the live camera preview, several times a second.
 - Every card name is stored on the phone, so names match instantly and survive OCR slips.

@@ -14,6 +14,7 @@ import { Btn, Chip, Input, Panel, ScreenHeader, Txt } from '../components/ui';
 import { confirmDo } from './CollectionsScreen';
 import { RANKS } from './ScanScreen';
 import PricePicker from '../components/PricePicker';
+import BestHits from '../components/BestHits';
 import { play, Sfx } from '../services/sfx';
 import { showAdPrivacyOptions, useAds } from '../services/ads';
 import { activeSource, currencyOf } from '../services/priceSources';
@@ -74,20 +75,7 @@ export default function ProfileScreen() {
             </View>
           </Panel>
 
-          {st.bestDrop && (
-            <Panel style={{ flexDirection: 'row', alignItems: 'center', gap: 14 }}>
-              <CardArt card={st.bestDrop} width={58} glow={t.value} zoomable />
-              <View style={{ flex: 1 }}>
-                <Txt v="label">BEST PULL EVER</Txt>
-                <Txt v="title" style={{ marginTop: 2 }}>
-                  {st.bestDrop.name}
-                </Txt>
-                <Txt v="num" color={t.value} style={{ fontSize: 22 }}>
-                  {money(st.bestDrop.priceUsd)}
-                </Txt>
-              </View>
-            </Panel>
-          )}
+          <BestHits />
 
           {/* prices */}
           <Txt v="label" style={{ marginTop: 8 }}>

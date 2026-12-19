@@ -209,6 +209,7 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
             <Txt v="small" numberOfLines={1} style={{ fontSize: 10 }} color={item.lang && item.lang !== 'en' ? t.accent2 : t.dim}>
               {langName(item.lang)}
               {item.borderColor === 'white' ? ' · White' : isVintage(item) ? ' · Vintage' : ''}
+              {item.single ? ' · ✓ Single' : ''}
             </Txt>
           </Pressable>
         )}
@@ -236,9 +237,18 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
               {sel.rarity.toUpperCase()} · {sel.foil ? 'FOIL' : 'NON-FOIL'} · {sel.condition ?? 'NM'} · {money(sel.priceUsd)}
             </Txt>
             <Btn
-              title="⇄  Wrong set or printing? Fix it"
+              title={sel.single ? '✓  Bought as a single (not from bulk)' : '☐  Bought as a single? Tick it'}
               kind="ghost"
               style={{ marginTop: 18, alignSelf: 'stretch' }}
+              onPress={() => {
+                useStore.getState().setSingle(sel.uid, !sel.single);
+                setSel({ ...sel, single: !sel.single });
+              }}
+            />
+            <Btn
+              title="⇄  Wrong set or printing? Fix it"
+              kind="ghost"
+              style={{ marginTop: 8, alignSelf: 'stretch' }}
               onPress={() => {
                 setFix(sel);
                 setSel(null);
