@@ -1,3 +1,4 @@
+import { PRO_FOR_SALE } from '../config/pro';
 import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Modal, StyleSheet, View } from 'react-native';
 import { GMA } from '../services/gma';
@@ -135,7 +136,7 @@ function Shell({
               <>
                 <Btn title={loading ? 'Finding an ad…' : 'Watch ad'} kind="gold" disabled={loading} onPress={onWatch} />
                 {loading ? <ActivityIndicator color={t.accent} /> : null}
-                <Btn title="Go Pro · no ads" kind="ghost" onPress={onGoPro} />
+                {PRO_FOR_SALE ? <Btn title="Go Pro · no ads" kind="ghost" onPress={onGoPro} /> : null}
                 <Btn title="Not now" kind="ghost" onPress={onClose} />
               </>
             )}

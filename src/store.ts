@@ -1,3 +1,4 @@
+import { PRO_FOR_SALE } from './config/pro';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
 import AsyncStorage from '@react-native-async-storage/async-storage';
@@ -324,7 +325,7 @@ export const useStore = create<State>()(
     }),
     {
       name: 'dropscan-v1',
-      version: 3,
+      version: 4,
       storage: createJSONStorage(() => AsyncStorage),
       // keep old saves working when new settings appear
       merge: (persisted: any, current) => ({
@@ -336,6 +337,8 @@ export const useStore = create<State>()(
       migrate: (p: any, from: number) => {
         // v3: real camera scanning arrives, and it's hands-free by default
         if (from < 3 && p?.settings) p.settings.autoScan = true;
+        // v4: Pro was a free switch in test builds; it isn't sold yet, so test Pro ends here
+        if (from < 4 && p?.settings && !PRO_FOR_SALE) p.settings.premium = false;
         return p;
       },
       onRehydrateStorage: () => (state) => {

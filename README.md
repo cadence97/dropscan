@@ -191,6 +191,18 @@ Needs your setup:
 
 Safety net: an error screen ("The spell fizzled") replaces any crash, and your collections stay saved.
 
+## Release signing
+
+Builds use your own upload key when these four GitHub Actions secrets exist: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+- **With the key:** the release is `DropScan-<version>-build<n>.apk` plus an `.aab` for Google Play.
+- **Without it:** the public debug key is used and the release is marked as a test build.
+- `plugins/with-release-signing.js` wires this into the generated Gradle file.
+- **Key safety:** keep the keystore out of the repo. If it's lost, Play App Signing lets Google reset the upload key.
+
+## Pro
+
+`src/config/pro.ts` → `PRO_FOR_SALE = false`: the Go Pro buttons show "coming soon" until Google Play Billing is set up, so nobody can turn ads off for free.
+
 ## Ads (rewarded video)
 
 DropScan uses **Google AdMob rewarded ads** (`react-native-google-mobile-ads` v17).

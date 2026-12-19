@@ -1,3 +1,4 @@
+import { PRO_FOR_SALE } from '../config/pro';
 import React, { useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -200,7 +201,6 @@ export default function ProfileScreen() {
                 <Txt v="flavor" style={{ marginTop: 2 }}>
                   No ads, no limits. Cheers for keeping the lights on.
                 </Txt>
-                <Btn title="(Test) Cancel Pro" kind="ghost" style={{ marginTop: 12 }} onPress={() => st.setSettings({ premium: false })} />
               </>
             ) : (
               <>
@@ -208,10 +208,13 @@ export default function ProfileScreen() {
                 <Txt style={{ marginTop: 4, color: t.faded }}>
                   {FREE_SCANS} free scans, then you can watch a short video ad (up to 30 seconds) for 30 minutes of unlimited scanning. As often as you like.
                 </Txt>
-                <Btn title="Go Pro · $2.99 a month" kind="gold" style={{ marginTop: 12 }} onPress={() => st.setSettings({ premium: true })} />
-                <Txt v="small" style={{ marginTop: 6 }}>
-                  Test build: this switches Pro on straight away.
-                </Txt>
+                <Btn
+                  title={PRO_FOR_SALE ? 'Go Pro · $2.99 a month' : 'Pro (no ads) · coming soon'}
+                  kind="gold"
+                  disabled={!PRO_FOR_SALE}
+                  style={{ marginTop: 12 }}
+                  onPress={() => st.setSettings({ premium: true })}
+                />
                 {adPrivacy ? <Btn title="Ad privacy choices" kind="ghost" style={{ marginTop: 10 }} onPress={showAdPrivacyOptions} /> : null}
               </>
             )}

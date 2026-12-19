@@ -63,7 +63,8 @@
           "userTrackingUsageDescription": "This lets DropScan show ads that are more relevant to you. It never shares your collection."
         }
       ],
-      "./plugins/with-mlkit-ocr"
+      "./plugins/with-mlkit-ocr",
+      "./plugins/with-release-signing"
     ],
     "web": {
       "favicon": "./assets/favicon.png"
