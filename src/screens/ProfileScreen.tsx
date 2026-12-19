@@ -110,6 +110,7 @@ export default function ProfileScreen() {
                 <View style={{ flex: 1 }}>
                   <Txt v="title" color={th.ink}>
                     {th.name}
+                    {th.fx ? <Txt v="label" color={th.accent}>{'   ✦ ANIMATED'}</Txt> : null}
                   </Txt>
                   <Txt v="flavor" color={th.faded} style={{ fontSize: 13 }}>
                     {th.flavor}

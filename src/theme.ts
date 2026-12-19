@@ -1,7 +1,10 @@
 import { useStore } from './store';
 import { activeSource, currencyOf, SYMBOL } from './services/priceSources';
 
-export type ThemeId = 'tome' | 'oldborder' | 'moonwell' | 'boghex' | 'ember';
+export type ThemeId = 'tome' | 'oldborder' | 'moonwell' | 'boghex' | 'ember' | 'fever' | 'storm' | 'missile' | 'oil' | 'void';
+
+/** Animated background for the livelier themes (drawn behind everything, touch-through). */
+export type ThemeFx = 'trippy' | 'storm' | 'missiles' | 'oil' | 'void';
 
 export interface Theme {
   id: ThemeId;
@@ -23,6 +26,7 @@ export interface Theme {
   orb: [string, string, string]; // core, mid, edge
   grain: number; // texture opacity
   display: 'Cinzel' | 'Fell'; // heading face
+  fx?: ThemeFx;
 }
 
 export const THEMES: Record<ThemeId, Theme> = {
@@ -131,9 +135,119 @@ export const THEMES: Record<ThemeId, Theme> = {
     grain: 0.6,
     display: 'Cinzel',
   },
+  fever: {
+    id: 'fever',
+    name: 'Fever Dream',
+    flavor: 'Someone cast Hallucinate on the playmat. The colours are breathing.',
+    bg: '#0B0614',
+    bg2: '#1F0A2E',
+    panel: '#160B22',
+    panelHi: '#2E1846',
+    line: '#3D2160',
+    ink: '#F6E9FF',
+    faded: '#C3A3E0',
+    dim: '#7D6499',
+    accent: '#FF4FD8',
+    accent2: '#3DF2E0',
+    value: '#F7F06B',
+    good: '#7CF29A',
+    bad: '#FF6B6B',
+    orb: ['#FFFFFF', '#FF4FD8', '#2A0B5C'],
+    grain: 0.3,
+    display: 'Fell',
+    fx: 'trippy',
+  },
+  storm: {
+    id: 'storm',
+    name: 'Stormcall',
+    flavor: 'Three damage to any target, and a little extra for the sky.',
+    bg: '#05070D',
+    bg2: '#0E1630',
+    panel: '#0B1122',
+    panelHi: '#1B2950',
+    line: '#22335E',
+    ink: '#E9EEFF',
+    faded: '#9AA7CF',
+    dim: '#5A6690',
+    accent: '#FFE45C',
+    accent2: '#7FB2FF',
+    value: '#FFE45C',
+    good: '#8FE3B0',
+    bad: '#FF7A6B',
+    orb: ['#FFFFFF', '#FFE45C', '#0D1A4A'],
+    grain: 0.35,
+    display: 'Cinzel',
+    fx: 'storm',
+  },
+  missile: {
+    id: 'missile',
+    name: 'Magic Missile',
+    flavor: 'Never misses. Unlike your opening hand.',
+    bg: '#08061A',
+    bg2: '#15104A',
+    panel: '#100C2C',
+    panelHi: '#251C5C',
+    line: '#2E2470',
+    ink: '#ECE8FF',
+    faded: '#A79FE0',
+    dim: '#6A62A8',
+    accent: '#9C7BFF',
+    accent2: '#FF8AE2',
+    value: '#FFD36E',
+    good: '#86F0C0',
+    bad: '#FF7D9C',
+    orb: ['#FFFFFF', '#9C7BFF', '#140A4A'],
+    grain: 0.4,
+    display: 'Cinzel',
+    fx: 'missiles',
+  },
+  oil: {
+    id: 'oil',
+    name: 'Glistening Oil',
+    flavor: "Black oil, white porcelain, and a small voice saying 'compleat'.",
+    bg: '#050806',
+    bg2: '#0B1512',
+    panel: '#0A110F',
+    panelHi: '#18261F',
+    line: '#1F3129',
+    ink: '#E4EDE6',
+    faded: '#93A89C',
+    dim: '#5A6C62',
+    accent: '#7CFFB2',
+    accent2: '#D8D2C4',
+    value: '#E6F27A',
+    good: '#7CFFB2',
+    bad: '#FF6F5E',
+    orb: ['#F2FFF6', '#2BCB7E', '#04110B'],
+    grain: 0.5,
+    display: 'Fell',
+    fx: 'oil',
+  },
+  void: {
+    id: 'void',
+    name: 'Eldritch Void',
+    flavor: 'Colourless, hungry and very large. It ingests your bulk.',
+    bg: '#060608',
+    bg2: '#111018',
+    panel: '#0E0D13',
+    panelHi: '#211F2B',
+    line: '#2A2836',
+    ink: '#E9E6EF',
+    faded: '#A29DB0',
+    dim: '#625D70',
+    accent: '#C9C2DA',
+    accent2: '#57E3D6',
+    value: '#E3D29A',
+    good: '#9BD8B8',
+    bad: '#E07D7D',
+    orb: ['#FFFFFF', '#8B84A3', '#0A0A12'],
+    grain: 0.5,
+    display: 'Cinzel',
+    fx: 'void',
+  },
 };
 
-export const THEME_ORDER: ThemeId[] = ['tome', 'oldborder', 'moonwell', 'boghex', 'ember'];
+export const THEME_ORDER: ThemeId[] = ['tome', 'oldborder', 'moonwell', 'boghex', 'ember', 'fever', 'storm', 'missile', 'oil', 'void'];
 
 export function useTheme(): Theme {
   const id = useStore((s) => s.settings.theme);

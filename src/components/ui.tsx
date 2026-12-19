@@ -17,6 +17,7 @@ import {
 import { LinearGradient } from 'expo-linear-gradient';
 import { alpha, displayFont, F, useTheme } from '../theme';
 import { Flourish, Rune } from './Runes';
+import { BackdropFx } from './BackdropFx';
 
 const GRAIN = require('../../assets/grain.png');
 
@@ -49,6 +50,7 @@ export function Backdrop({ children }: { children: ReactNode }) {
     <View style={{ flex: 1, backgroundColor: t.bg }}>
       <LinearGradient colors={[t.bg2, t.bg, t.bg]} locations={[0, 0.45, 1]} style={StyleSheet.absoluteFill} />
       <ImageBackground source={GRAIN} resizeMode="repeat" style={[StyleSheet.absoluteFill, { opacity: t.grain }]} imageStyle={{ resizeMode: 'repeat' }} />
+      <BackdropFx key={t.id} t={t} />
       {children}
     </View>
   );
