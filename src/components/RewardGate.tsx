@@ -3,7 +3,8 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Animated, Easing, Modal, StyleSheet, View } from 'react-native';
 import { GMA } from '../services/gma';
 import { useAds } from '../services/ads';
-import { NO_FILL_GRACE_SCANS, REWARD_MINUTES, REWARDED_UNIT } from '../config/ads';
+import { NO_FILL_GRACE_SCANS, REWARD_MINUTES, rewardedUnit } from '../config/ads';
+import { useStore } from '../store';
 import { useTheme } from '../theme';
 import { Backdrop, Btn, Txt } from './ui';
 import { Flourish } from './Runes';
@@ -31,7 +32,8 @@ export default function RewardGate(props: Props) {
 // ---------------------------------------------------------------- real ads
 function RealGate(p: Props) {
   const premiumOrNotReady = !useAds((s) => s.ready);
-  const ad = GMA!.useRewardedAd({ adUnitId: REWARDED_UNIT, autoLoad: !premiumOrNotReady });
+  const devTestAds = useStore((st) => st.settings.devTestAds);
+  const ad = GMA!.useRewardedAd({ adUnitId: rewardedUnit(devTestAds), autoLoad: !premiumOrNotReady });
   const [phase, setPhase] = useState<Phase>('offer');
   const [waited, setWaited] = useState(false);
 

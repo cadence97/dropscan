@@ -36,6 +36,8 @@ export interface Settings {
   liveCamera: boolean;
   haptics: boolean;
   autoScan: boolean;
+  /** developer's own phone: always show Google test ads (never view or tap your own live ads) */
+  devTestAds: boolean;
   aiEndpoint: string; // your Cloudflare Worker URL (see /server)
   geminiKey: string; // testing only: direct key, stored on device
   theme: ThemeId;
@@ -119,6 +121,7 @@ const initial = {
     liveCamera: true,
     haptics: true,
     autoScan: true,
+    devTestAds: false,
     aiEndpoint: '',
     geminiKey: '',
     theme: 'tome',

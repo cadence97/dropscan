@@ -1,3 +1,4 @@
+import { APP_VERSION } from '../services/updates';
 import { PRO_FOR_SALE } from '../config/pro';
 import React, { useRef, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Switch, View } from 'react-native';
@@ -33,6 +34,7 @@ export default function ProfileScreen() {
   const rank = RANKS[Math.min(RANKS.length - 1, Math.floor((lvl.level - 1) / 3))];
   const [toast, setToast] = useState<string | null>(null);
   const toastA = useRef(new Animated.Value(0)).current;
+  const taps = useRef(0);
   const showToast = (m: string) => {
     setToast(m);
     toastA.setValue(0);
@@ -247,6 +249,22 @@ export default function ProfileScreen() {
           <Pressable onPress={() => confirmDo('Wipe all collections, decks and stats?', () => st.resetAll(), 'Wipe')}>
             <Txt v="label" color={t.bad} style={{ textAlign: 'center', padding: 14 }}>
               WIPE ALL DATA
+            </Txt>
+          </Pressable>
+          <Pressable
+            onPress={() => {
+              taps.current += 1;
+              if (taps.current >= 7) {
+                taps.current = 0;
+                const on = !settings.devTestAds;
+                st.setSettings({ devTestAds: on });
+                showToast(on ? 'Developer mode: this phone shows test ads' : 'Developer mode off: real ads');
+              }
+            }}
+          >
+            <Txt v="small" style={{ textAlign: 'center', paddingBottom: 6 }}>
+              DropScan {APP_VERSION}
+              {settings.devTestAds ? ' · test ads on this phone' : ''}
             </Txt>
           </Pressable>
           <Txt v="small" style={{ textAlign: 'center', lineHeight: 16, paddingHorizontal: 10 }}>

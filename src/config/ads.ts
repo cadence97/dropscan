@@ -11,7 +11,7 @@ import { Platform } from 'react-native';
  *   3. Ad units → Add → Rewarded. Reward: 30 "minutes". Copy its id here.
  *   4. Set USE_TEST_ADS to false and push. Never tap your own live ads.
  */
-export const USE_TEST_ADS = true;
+export const USE_TEST_ADS = false;
 
 // Google's published test units (safe to ship in test builds)
 const TEST_REWARDED = Platform.select({
@@ -21,12 +21,15 @@ const TEST_REWARDED = Platform.select({
 });
 
 const LIVE_REWARDED = Platform.select({
-  android: '', // ← your Android rewarded ad unit id
+  android: 'ca-app-pub-3629300264533392/2016535968', // DropScan rewarded (30 minutes)
   ios: '', // ← your iOS rewarded ad unit id
   default: '',
 });
 
 export const REWARDED_UNIT = USE_TEST_ADS || !LIVE_REWARDED ? TEST_REWARDED : LIVE_REWARDED;
+
+/** The developer's own phone uses test ads (Profile → tap the version line 7 times). */
+export const rewardedUnit = (devTestAds: boolean) => (devTestAds ? TEST_REWARDED : REWARDED_UNIT);
 
 /** What one ad buys. Shown to the user before they choose to watch (AdMob policy). */
 export const REWARD_MINUTES = 30;

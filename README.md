@@ -220,7 +220,7 @@ DropScan uses **Google AdMob rewarded ads** (`react-native-google-mobile-ads` v1
   - The reward only counts if the ad is watched to the end.
   - If no ad is available, the user gets 10 scans instead of being locked out.
 - **Consent:** Google's consent form (UMP) runs before ads start, and only shows where the law requires it (EEA, UK, Switzerland). Profile shows **Ad privacy choices** for those users.
-- **Test mode:** `src/config/ads.ts` → `USE_TEST_ADS = true` uses Google's test units, which always show a "Test Ad" and never pay. Expo Go and web show a 15-second practice ad instead.
+- **Live:** DropScan app `ca-app-pub-3629300264533392~6892266152`, rewarded unit `ca-app-pub-3629300264533392/2016535968`. **Developer phone:** Profile → tap the version line 7 times to switch that phone to test ads (never view or tap your own live ads). **Test mode:** `USE_TEST_ADS = true` uses Google’s test units, which always show a "Test Ad" and never pay. Expo Go and web show a 15-second practice ad instead.
 
 **Going live**
 1. Create an AdMob account and add an app (Android). Put its App ID in `app.json` → `react-native-google-mobile-ads.androidAppId`.

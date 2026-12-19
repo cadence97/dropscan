@@ -30,7 +30,7 @@ jobs:
           KS_PASS: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           KS_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
-          # a signed build becomes a public release when the commit message says [release]
+          # the commit message [release] makes a public release
           IS_RELEASE: ${{ contains(github.event.head_commit.message, '[release]') && '1' || '' }}
         run: |
           VER=$(node -p "require('./app.json').expo.version")
@@ -43,16 +43,16 @@ jobs:
               echo "DROPSCAN_KEY_PASSWORD=$KEY_PASS"
               echo "SIGNED=1"
             } >> "$GITHUB_ENV"
-            if [ -n "$IS_RELEASE" ]; then
-              { echo "OUT_NAME=DropScan-$VER"; echo "RELEASE=1"; echo "TAG=v$VER"; echo "TITLE=DropScan $VER"; } >> "$GITHUB_ENV"
-            else
-              { echo "OUT_NAME=DropScan-$VER-build${{ github.run_number }}"; echo "TAG=build-${{ github.run_number }}"; echo "TITLE=DropScan build ${{ github.run_number }}"; } >> "$GITHUB_ENV"
-            fi
             echo "Signing with the DropScan upload key"
           else
-            { echo "OUT_NAME=DropScan-$VER-test${{ github.run_number }}"; echo "TAG=build-${{ github.run_number }}"; echo "TITLE=DropScan build ${{ github.run_number }} (test-signed)"; } >> "$GITHUB_ENV"
             echo "SIGNED=" >> "$GITHUB_ENV"
-            echo "::notice title=Test signing::No upload key in repo secrets, so this build uses the public debug key (fine for testing, not for release)."
+            echo "::notice title=Debug key::No upload key in repo secrets, so this build is signed with the standard debug key (fine for GitHub installs; Play Store builds need the upload key)."
+          fi
+          # a commit that says [release] becomes the public download; anything else is a test build
+          if [ -n "$IS_RELEASE" ]; then
+            { echo "OUT_NAME=DropScan-$VER"; echo "RELEASE=1"; echo "TAG=v$VER"; echo "TITLE=DropScan $VER"; } >> "$GITHUB_ENV"
+          else
+            { echo "OUT_NAME=DropScan-$VER-test${{ github.run_number }}"; echo "TAG=build-${{ github.run_number }}"; echo "TITLE=DropScan test build ${{ github.run_number }}"; } >> "$GITHUB_ENV"
           fi
       - name: Build (APK for phones, plus an AAB for Google Play when signed)
         working-directory: android
