@@ -21,6 +21,8 @@ import DecksScreen from './src/screens/DecksScreen';
 import ChatScreen from './src/screens/ChatScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import { startPriceWatch } from './src/services/priceWatch';
+import { checkForUpdate } from './src/services/updates';
+import { UpdateBanner } from './src/components/UpdateBanner';
 import { initSfx } from './src/services/sfx';
 import { initAds } from './src/services/ads';
 import CardViewer from './src/components/CardViewer';
@@ -52,6 +54,7 @@ export default function App() {
   useEffect(() => {
     initSfx();
     if (!useStore.getState().settings.premium) initAds();
+    checkForUpdate();
     return startPriceWatch();
   }, []);
 
@@ -67,6 +70,7 @@ export default function App() {
       <StatusBar style="light" />
       <Backdrop>
         <SafeAreaView edges={['top']} style={{ flex: 1 }}>
+          <UpdateBanner />
           <View style={{ flex: 1 }}>
             {/* Scan stays mounted so the pile, auto-scan and timers survive tab hops */}
             <View style={[StyleSheet.absoluteFill, tab !== 'scan' && styles.hidden]}>

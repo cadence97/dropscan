@@ -1,6 +1,7 @@
 /* Layout tests: which lines are the name and the footer, on straight and tilted cards. */
 import { borderFrom, pickPictureSize, cardCoords, readRegions, rectQuad, textFits } from '../src/scan/layout';
 import { cluesFrom } from '../src/scan/parse';
+import { isNewer } from '../src/services/updates';
 import type { VisionLine } from '../modules/dropscan-vision';
 
 let fail = 0;
@@ -80,6 +81,9 @@ ok('coloured frame is not a border', borderFrom([200, 60, 40]) === null);
 ok('photo size: smallest 4:3 >= 1600', pickPictureSize(['4032x3024', '1920x1080', '2048x1536', '1600x1200', '640x480']) === '1600x1200');
 ok('photo size: falls back to largest 4:3', pickPictureSize(['1280x960', '640x480', '1920x1080']) === '1280x960');
 ok('photo size: none listed', pickPictureSize([]) === undefined);
+
+ok('update: newer', isNewer('v1.3.0', '1.2.0') && isNewer('1.10.0', '1.9.9'));
+ok('update: same or older', !isNewer('v1.2.0', '1.2.0') && !isNewer('1.1.9', '1.2.0'));
 
 console.log(fail ? `\n${fail} FAILED` : '\nall layout tests passed');
 process.exit(fail ? 1 : 0);

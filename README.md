@@ -3,7 +3,17 @@
 A Magic: The Gathering bulk scanner that plays like a loot game. Touch the orb, read the card,
 and when something good comes out of the pile, the screen goes off.
 
-## Install on an Android phone (test build)
+## Download
+
+**[Get the latest DropScan for Android →](https://github.com/cadence97/dropscan/releases/latest)**
+
+1. On your Android phone, open the link and tap the `.apk` file to download it.
+2. Open it. If Android asks, allow installs from your browser (one time).
+3. To update later, DropScan tells you when a new version is out: install it over the top and your collection stays.
+
+Free, with an optional short video ad after every 10 scans for 30 minutes of unlimited scanning.
+
+## Install a test build (developers)
 
 Pick one. Both give you an `.apk` you open on the phone. Android will ask you to allow installs from that app (browser or Files), one time.
 
