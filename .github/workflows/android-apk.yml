@@ -7,7 +7,7 @@ on:
   push:
     branches: [main]
     tags: ['v*']
-    paths-ignore: ['README.md', 'server/**', '.github/workflows/prices.yml']
+    paths-ignore: ['README.md', 'PRIVACY.md', 'store/**', 'server/**', '.github/workflows/prices.yml']
 permissions:
   contents: write
 jobs:

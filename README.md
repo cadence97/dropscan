@@ -167,13 +167,15 @@ To wake up the full AI, pick one:
    Paste the printed `https://dropscan-oracle.<you>.workers.dev` URL into **Oracle server URL**.
    Groq or OpenRouter work too. See the comments in `server/wrangler.toml`.
 
+Privacy policy: [PRIVACY.md](PRIVACY.md) (use `https://github.com/cadence97/dropscan/blob/main/PRIVACY.md` as the store's privacy policy link).
+
 ## Going to production
 
 | Piece | Now | Swap in |
 |---|---|---|
-| Recognition | Random Scryfall card | Steps are in `src/services/scanner.ts`: vision-camera frame → ML Kit OCR (free, on-device) → read the bottom line `0123/0287 R MKM` → exact printing lookup. On old cards, read the title instead. Keep *Fix this scan* for misses. |
-| Ads | `AdModal.tsx` (15 s mock) | `react-native-google-mobile-ads` RewardedAd. Needs `npx expo run:android`. |
-| Pro | Toggle | RevenueCat or Play Billing |
+| Recognition | Done: real camera scanning (see *Real scanning*) | |
+| Ads | Done: live AdMob rewarded ads (see *Ads*) | AdMob mediation (AppLovin, Unity) for higher pay |
+| Pro | "Coming soon" (`PRO_FOR_SALE = false`) | Google Play Billing, then set `PRO_FOR_SALE = true` |
 
 Gating constants are in `src/store.ts`: `FREE_SCANS = 10`, `UNLIMITED_MS = 30 min`, `AD_SECONDS = 15`.
 
