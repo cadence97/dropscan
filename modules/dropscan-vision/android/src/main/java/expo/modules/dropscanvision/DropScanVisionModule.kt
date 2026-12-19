@@ -8,11 +8,12 @@ import android.media.ExifInterface
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
-import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import com.google.android.gms.tasks.Tasks
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -33,46 +34,47 @@ class DropScanVisionModule : Module() {
   override fun definition() = ModuleDefinition {
     Name("DropScanVision")
 
-    Constants("isSupported" to true)
-
-    // Crash recorder: if the app ever dies, keep the reason so the next start can show it.
-    OnCreate {
-      val ctx = appContext.reactContext?.applicationContext ?: return@OnCreate
-      crashFile = File(ctx.filesDir, "dropscan-last-crash.txt")
-      bootFile = File(ctx.filesDir, "dropscan-booting")
-      val prev = Thread.getDefaultUncaughtExceptionHandler()
-      if (prev !is CrashSaver) Thread.setDefaultUncaughtExceptionHandler(CrashSaver(crashFile!!, prev))
-    }
-
-    /** At start-up: the saved crash report (if any), then marks this start as in progress. */
+    /** At start-up: installs the crash recorder, returns last run's crash report (if any). */
     Function("bootCheck") {
       var report: String? = null
       try {
-        val c = crashFile
-        if (c != null && c.exists()) {
-          report = c.readText()
-          c.delete()
-        } else if (bootFile?.exists() == true) {
-          report = "DropScan closed during its last start-up, without an error message (likely a native crash)."
+        val ctx = appContext.reactContext?.applicationContext
+        if (ctx != null) {
+          val c = File(ctx.filesDir, "dropscan-last-crash.txt")
+          val b = File(ctx.filesDir, "dropscan-booting")
+          crashFile = c
+          bootFile = b
+          val prev = Thread.getDefaultUncaughtExceptionHandler()
+          if (prev !is CrashSaver) Thread.setDefaultUncaughtExceptionHandler(CrashSaver(c, prev))
+          if (c.exists()) {
+            report = c.readText()
+            c.delete()
+          } else if (b.exists()) {
+            report = "DropScan closed during its last start-up, without an error message (likely a native crash)."
+          }
+          b.writeText(System.currentTimeMillis().toString())
         }
-        bootFile?.writeText(System.currentTimeMillis().toString())
       } catch (_: Throwable) {}
       report
     }
 
-    /** The app has been up for a while: that start went fine. */
     Function("bootOk") {
       try { bootFile?.delete() } catch (_: Throwable) {}
       true
     }
 
-    /** JavaScript fatal errors are written here synchronously, before the app closes. */
     Function("saveCrash") { text: String ->
       try { crashFile?.writeText(text.take(8000)) } catch (_: Throwable) {}
       true
     }
 
-    AsyncFunction("analyze") { uri: String, finderW: Double, finderH: Double, promise: Promise ->
+    AsyncFunction("analyze") { uri: String, finderW: Double, finderH: Double ->
+      analyzePhoto(uri, finderW, finderH)
+    }
+  }
+
+  /** Runs on Expo's background queue, so it can wait for ML Kit directly. */
+  private fun analyzePhoto(uri: String, finderW: Double, finderH: Double): Map<String, Any?> {
       val t0 = System.currentTimeMillis()
       val toFree = ArrayList<Bitmap>()
       fun free() = toFree.forEach { if (!it.isRecycled) it.recycle() }
@@ -160,8 +162,7 @@ class DropScanVisionModule : Module() {
         }
         val ocrBmp = if (ox == 0 && oy == 0 && ow == vw && oh == vh) vis else Bitmap.createBitmap(vis, ox, oy, ow, oh).also { toFree.add(it) }
 
-        recognizer.process(InputImage.fromBitmap(ocrBmp, 0))
-          .addOnSuccessListener { text ->
+        val text = Tasks.await(recognizer.process(InputImage.fromBitmap(ocrBmp, 0)), 15, TimeUnit.SECONDS)
             val lines = ArrayList<Map<String, Any>>()
             for (block in text.textBlocks) {
               for (line in block.lines) {
@@ -182,19 +183,14 @@ class DropScanVisionModule : Module() {
             out["card"] = quad?.let { q -> (0 until 8).map { q[it] * smallToFinder } + q[8] }
             out["border"] = border
             out["ms"] = System.currentTimeMillis() - t0
-            free()
-            promise.resolve(out)
-          }
-          .addOnFailureListener { e ->
-            free()
-            promise.reject(CodedException("OCR_FAILED", e.message ?: "Text reading failed", e))
-          }
+            return out
       } catch (e: Throwable) {
+        throw CodedException("ANALYZE_FAILED", e.message ?: "Could not analyse photo", e)
+      } finally {
         free()
-        promise.reject(CodedException("ANALYZE_FAILED", e.message ?: "Could not analyse photo", e))
       }
-    }
   }
+
 
   /** Point at (u, v) inside the card quad (tl, tr, br, bl), coordinate 0 = x, 1 = y. */
   private fun bilerp(q: DoubleArray, u: Double, v: Double, c: Int): Double {

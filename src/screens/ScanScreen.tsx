@@ -1,3 +1,4 @@
+import { ADS_ENABLED } from '../config/ads';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Animated, Dimensions, Easing, FlatList, Platform, Pressable, StyleSheet, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -96,7 +97,8 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
   // ---- mana (scan allowance) ----
   const unlimitedLeft = st.unlimitedUntil - Date.now();
   let mana = { text: `${Math.max(0, FREE_SCANS - st.freeUsed)} scans left`, color: t.accent };
-  if (settings.premium) mana = { text: 'Pro · no limits', color: t.value };
+  if (!ADS_ENABLED) mana = { text: 'Beta · unlimited', color: t.good };
+  else if (settings.premium) mana = { text: 'Pro · no limits', color: t.value };
   else if (unlimitedLeft > 0) {
     const m = Math.floor(unlimitedLeft / 60000);
     const s = Math.floor((unlimitedLeft % 60000) / 1000);

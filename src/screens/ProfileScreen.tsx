@@ -1,3 +1,4 @@
+import { ADS_ENABLED } from '../config/ads';
 import { APP_VERSION } from '../services/updates';
 import { PRO_FOR_SALE } from '../config/pro';
 import React, { useRef, useState } from 'react';
@@ -209,7 +210,9 @@ export default function ProfileScreen() {
               <>
                 <Txt v="title">Free</Txt>
                 <Txt style={{ marginTop: 4, color: t.faded }}>
-                  {FREE_SCANS} free scans, then you can watch a short video ad (up to 30 seconds) for 30 minutes of unlimited scanning. As often as you like.
+                  {ADS_ENABLED
+                    ? `${FREE_SCANS} free scans, then you can watch a short video ad (up to 30 seconds) for 30 minutes of unlimited scanning. As often as you like.`
+                    : 'Beta: unlimited scanning, no ads. Thanks for testing DropScan.'}
                 </Txt>
                 <Btn
                   title={PRO_FOR_SALE ? 'Go Pro · $2.99 a month' : 'Pro (no ads) · coming soon'}

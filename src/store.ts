@@ -1,3 +1,4 @@
+import { ADS_ENABLED } from './config/ads';
 import { PRO_FOR_SALE } from './config/pro';
 import { create } from 'zustand';
 import { persist, createJSONStorage } from 'zustand/middleware';
@@ -165,6 +166,7 @@ export const useStore = create<State>()(
 
       needsAd: () => {
         const { settings, freeUsed, unlimitedUntil } = get();
+        if (!ADS_ENABLED) return false; // beta: unlimited
         if (settings.premium) return false;
         if (Date.now() < unlimitedUntil) return false;
         return freeUsed >= FREE_SCANS;

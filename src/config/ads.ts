@@ -13,6 +13,14 @@ import { Platform } from 'react-native';
  */
 export const USE_TEST_ADS = false;
 
+/**
+ * Beta switch. While false, the ad SDK isn't even in the build (see react-native.config.js
+ * and docs/ads-plugin.json), scanning is unlimited and no ad screens appear.
+ * To turn ads back on: set true, restore the plugin entry in app.json, delete the
+ * exclusion in react-native.config.js.
+ */
+export const ADS_ENABLED = false;
+
 // Google's published test units (safe to ship in test builds)
 const TEST_REWARDED = Platform.select({
   android: 'ca-app-pub-3940256099942544/5224354917',
