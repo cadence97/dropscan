@@ -17,11 +17,35 @@ export interface VisionResult {
   ms: number;
 }
 
-const Native = requireOptionalNativeModule<{ analyze(uri: string, finderW: number, finderH: number): Promise<VisionResult> }>('DropScanVision');
+const Native = requireOptionalNativeModule<{
+  analyze(uri: string, finderW: number, finderH: number): Promise<VisionResult>;
+  bootCheck(): string | null;
+  bootOk(): boolean;
+  saveCrash(text: string): boolean;
+}>('DropScanVision');
 
 export const visionAvailable = !!Native;
 
 export function analyze(uri: string, finderW: number, finderH: number): Promise<VisionResult> {
   if (!Native) return Promise.reject(new Error('DropScanVision is not available on this platform'));
   return Native.analyze(uri, finderW, finderH);
+}
+
+/** Saved report from a crash on the previous run (null if it went fine). Marks this run as starting. */
+export function bootCheck(): string | null {
+  try {
+    return Native?.bootCheck() ?? null;
+  } catch {
+    return null;
+  }
+}
+export function bootOk() {
+  try {
+    Native?.bootOk();
+  } catch {}
+}
+export function saveCrash(text: string) {
+  try {
+    Native?.saveCrash(text);
+  } catch {}
 }

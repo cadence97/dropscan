@@ -305,7 +305,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
           setFinderW(e.nativeEvent.layout.width);
         }}>
         {showCamera ? (
-          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" ratio="4:3" pictureSize={picSize} onCameraReady={onCamReady} animateShutter={false} mute autofocus="on" />
+          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" pictureSize={picSize} onCameraReady={onCamReady} animateShutter={false} mute autofocus="on" />
         ) : (
           <LinearGradient colors={[alpha(t.orb[2], 0.9), t.bg, alpha(t.orb[2], 0.6)]} style={StyleSheet.absoluteFill} />
         )}

@@ -23,6 +23,20 @@ import ProfileScreen from './src/screens/ProfileScreen';
 import { startPriceWatch } from './src/services/priceWatch';
 import { checkForUpdate } from './src/services/updates';
 import { UpdateBanner } from './src/components/UpdateBanner';
+import { CrashReport } from './src/components/CrashReport';
+import { bootCheck, bootOk, saveCrash } from './modules/dropscan-vision';
+
+// Record fatal JavaScript errors so the next start can show what happened.
+const EU = (globalThis as any).ErrorUtils;
+if (EU?.setGlobalHandler) {
+  const prev = EU.getGlobalHandler?.();
+  EU.setGlobalHandler((err: any, isFatal?: boolean) => {
+    if (isFatal) saveCrash(`JS error: ${err?.message ?? err}\n${err?.stack ?? ''}`.slice(0, 7000));
+    prev?.(err, isFatal);
+  });
+}
+// The previous run's crash report, read once before anything else starts.
+const LAST_CRASH = bootCheck();
 import { initSfx } from './src/services/sfx';
 import { initAds } from './src/services/ads';
 import CardViewer from './src/components/CardViewer';
@@ -51,6 +65,12 @@ export default function App() {
     AlegreyaSans_800ExtraBold,
   });
 
+  const [crash, setCrash] = useState<string | null>(LAST_CRASH);
+  useEffect(() => {
+    const ok = setTimeout(bootOk, 10000);
+    return () => clearTimeout(ok);
+  }, []);
+
   useEffect(() => {
     initSfx();
     if (!useStore.getState().settings.premium) initAds();
@@ -63,6 +83,18 @@ export default function App() {
   }, [fontsReady]);
 
   if (!fontsReady) return <View style={{ flex: 1, backgroundColor: t.bg }} />;
+  if (crash)
+    return (
+      <SafeAreaProvider>
+        <CrashReport
+          report={crash}
+          onContinue={() => {
+            useStore.getState().setSettings({ autoScan: false });
+            setCrash(null);
+          }}
+        />
+      </SafeAreaProvider>
+    );
 
   return (
     <ErrorBoundary>

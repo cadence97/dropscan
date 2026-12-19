@@ -12,6 +12,7 @@ import expo.modules.kotlin.Promise
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
+import java.io.File
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -26,11 +27,50 @@ import kotlin.math.roundToInt
  */
 class DropScanVisionModule : Module() {
   private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+  private var crashFile: File? = null
+  private var bootFile: File? = null
 
   override fun definition() = ModuleDefinition {
     Name("DropScanVision")
 
     Constants("isSupported" to true)
+
+    // Crash recorder: if the app ever dies, keep the reason so the next start can show it.
+    OnCreate {
+      val ctx = appContext.reactContext?.applicationContext ?: return@OnCreate
+      crashFile = File(ctx.filesDir, "dropscan-last-crash.txt")
+      bootFile = File(ctx.filesDir, "dropscan-booting")
+      val prev = Thread.getDefaultUncaughtExceptionHandler()
+      if (prev !is CrashSaver) Thread.setDefaultUncaughtExceptionHandler(CrashSaver(crashFile!!, prev))
+    }
+
+    /** At start-up: the saved crash report (if any), then marks this start as in progress. */
+    Function("bootCheck") {
+      var report: String? = null
+      try {
+        val c = crashFile
+        if (c != null && c.exists()) {
+          report = c.readText()
+          c.delete()
+        } else if (bootFile?.exists() == true) {
+          report = "DropScan closed during its last start-up, without an error message (likely a native crash)."
+        }
+        bootFile?.writeText(System.currentTimeMillis().toString())
+      } catch (_: Throwable) {}
+      report
+    }
+
+    /** The app has been up for a while: that start went fine. */
+    Function("bootOk") {
+      try { bootFile?.delete() } catch (_: Throwable) {}
+      true
+    }
+
+    /** JavaScript fatal errors are written here synchronously, before the app closes. */
+    Function("saveCrash") { text: String ->
+      try { crashFile?.writeText(text.take(8000)) } catch (_: Throwable) {}
+      true
+    }
 
     AsyncFunction("analyze") { uri: String, finderW: Double, finderH: Double, promise: Promise ->
       val t0 = System.currentTimeMillis()
@@ -161,5 +201,14 @@ class DropScanVisionModule : Module() {
     val top = q[0 + c] + (q[2 + c] - q[0 + c]) * u
     val bot = q[6 + c] + (q[4 + c] - q[6 + c]) * u
     return top + (bot - top) * v
+  }
+}
+
+private class CrashSaver(val file: File, val prev: Thread.UncaughtExceptionHandler?) : Thread.UncaughtExceptionHandler {
+  override fun uncaughtException(t: Thread, e: Throwable) {
+    try {
+      file.writeText("Native crash on thread ${t.name}\n" + e.stackTraceToString().take(7000))
+    } catch (_: Throwable) {}
+    prev?.uncaughtException(t, e)
   }
 }
