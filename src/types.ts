@@ -34,6 +34,15 @@ export interface ScannedCard {
   colors: string[];
   oracleText?: string;
   scannedAt: number;
+  /** Scryfall language code ('en', 'de', 'ja'…) */
+  lang?: string;
+  /** the name as printed, for non-English cards */
+  printedName?: string;
+  borderColor?: string; // 'black' | 'white' | 'borderless' | 'silver' | 'gold'
+  frame?: string; // '1993' | '1997' | '2003' | '2015' | 'future'
+  year?: number;
+  /** the art alone, for matching the printing by its picture */
+  artCrop?: string;
 }
 
 export interface Collection {

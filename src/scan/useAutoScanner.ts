@@ -1,26 +1,28 @@
 import { RefObject, useCallback, useEffect, useRef, useState } from 'react';
 import { CameraView } from 'expo-camera';
 import { ScannedCard } from '../types';
-import { look, Rect } from './capture';
+import { glance, look, Look, Rect } from './capture';
 import { cluesFrom } from './parse';
 import type { Quad } from './layout';
-import { identify } from './match';
+import { identify, quickName, refineByArt, sameName } from './match';
 
 /**
- * The hands-free loop.
+ * The hands-free loop, built for speed (name first, printing second).
  *
- *   searching ──text seen──▶ reading ──identified──▶ locked ──▶ hold (same card still there)
- *       ▲                                                          │
- *       └──────────── card removed / a different card ◀────────────┘
+ *   searching ─card edges─▶ found ─same spot twice─▶ locked ─title read─▶ reading
+ *        ▲                                                                   │ name matched
+ *        │                                                    ┌─── matched ◀─┘ (card added)
+ *        └──────── card taken away ◀──── hold (same card still there) ◀──┘
  *
- * Accuracy rules (the "99%" part):
- *  - Set code + collector number that agree with the title: accepted from one look.
- *  - Name-only matches must be read the same way on two looks in a row.
- *  - The same printing is never added twice in a row unless the frame went empty
- *    in between (so holding a card still doesn't spam your pile, but scanning
- *    four copies one after another still counts four).
+ *  - Frames come from the live preview (no shutter), several per second.
+ *  - The name is matched on the phone against every card name, so it appears at once;
+ *    the card is added as soon as the printing lookup returns.
+ *  - The printing is then checked against the artwork in the background, and swapped
+ *    if another printing's art is clearly closer (onRefine).
+ *  - If a card sits in the frame but glances can't read it, one sharp photo is taken.
+ *  - The same card isn't added twice in a row unless it leaves the frame in between.
  */
-export type ScanPhase = 'off' | 'searching' | 'reading' | 'locked' | 'hold' | 'unsure';
+export type ScanPhase = 'off' | 'searching' | 'found' | 'locked' | 'reading' | 'matched' | 'hold' | 'unsure';
 export type ScanHint = null | 'closer' | 'steady';
 
 interface Opts {
@@ -28,82 +30,137 @@ interface Opts {
   finder: { w: number; h: number };
   card: Rect;
   enabled: boolean;
-  /** return false to refuse (e.g. out of scans): the card will be offered again */
+  /** return false to refuse: the card will be offered again */
   onCard: (c: ScannedCard) => boolean;
+  /** a better printing (by artwork) for a card already added */
+  onRefine?: (uid: string, c: ScannedCard) => void;
 }
 
-export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
+/** how far along each phase is, for the filling outline */
+export const PROGRESS: Record<ScanPhase, number> = { off: 0, searching: 0, found: 0.3, locked: 0.55, reading: 0.8, matched: 1, hold: 1, unsure: 0.45 };
+
+const centre = (q: Quad) => [(q[0] + q[2] + q[4] + q[6]) / 4, (q[1] + q[3] + q[5] + q[7]) / 4];
+
+export function useAutoScanner({ cam, finder, card, enabled, onCard, onRefine }: Opts) {
   const [phase, setPhase] = useState<ScanPhase>('off');
   const [lastMs, setLastMs] = useState(0);
-  /** outline of the card currently in view (viewfinder px), null when none */
   const [quad, setQuad] = useState<Quad | null>(null);
   const [hint, setHint] = useState<ScanHint>(null);
-  const blank = useRef(0);
+  /** the name as soon as it's recognised (before the printing is known) */
+  const [seenName, setSeenName] = useState<string | null>(null);
   const busy = useRef(false);
-  const lastKey = useRef<string | null>(null);
+  const blank = useRef(0);
+  const prevQuad = useRef<Quad | null>(null);
+  const unread = useRef(0); // looks with a card in view but no readable title
+  const lastName = useRef<string | null>(null);
   const pending = useRef<string | null>(null);
-  const misses = useRef(0);
   const geo = useRef({ finder, card });
   geo.current = { finder, card };
-  const cb = useRef(onCard);
-  cb.current = onCard;
+  const cbs = useRef({ onCard, onRefine });
+  cbs.current = { onCard, onRefine };
 
-  const once = useCallback(async (manual: boolean): Promise<ScannedCard | null> => {
-    const c = cam.current;
-    if (!c || busy.current || !geo.current.finder.w) return null;
-    busy.current = true;
-    try {
-      const seen = await look(c, geo.current.finder, geo.current.card);
-      if (!seen) return null;
-      setLastMs(seen.ms);
-      // keep the outline on screen through one blank look so it doesn't flicker
-      if (seen.quad) {
-        blank.current = 0;
-        setQuad(seen.quad);
-      } else if (++blank.current >= 2) setQuad(null);
-      setHint(seen.far ? 'closer' : seen.quad && !seen.anyText ? 'steady' : null);
-      let clues = cluesFrom(seen.title, seen.footer);
-      if (!clues.title && seen.whole.length) clues = { ...clues, ...cluesFrom(seen.whole, []), ...pick(clues) };
-      if (!clues.title && !clues.set) {
-        // nothing readable: the card was taken away (or isn't in the frame yet)
-        misses.current++;
-        if (misses.current >= 2) {
-          lastKey.current = null;
-          pending.current = null;
-        }
-        setPhase(seen.quad ? 'reading' : 'searching');
-        return null;
+  const handle = useCallback(async (seen: Look, manual: boolean): Promise<ScannedCard | null> => {
+    setLastMs(seen.ms);
+    // outline: keep it through one blank look so it doesn't flicker
+    if (seen.quad) {
+      blank.current = 0;
+      setQuad(seen.quad);
+    } else if (++blank.current >= 2) setQuad(null);
+    setHint(seen.far ? 'closer' : seen.quad && !seen.anyText ? 'steady' : null);
+
+    // still there? (centre moved less than 8% of the frame since last look)
+    const steady =
+      !!seen.quad &&
+      !!prevQuad.current &&
+      Math.hypot(centre(seen.quad)[0] - centre(prevQuad.current)[0], centre(seen.quad)[1] - centre(prevQuad.current)[1]) < geo.current.finder.w * 0.08;
+    prevQuad.current = seen.quad;
+
+    let clues = cluesFrom(seen.title, seen.footer);
+    if (!clues.title && seen.whole.length) clues = { ...cluesFrom(seen.whole, []), set: clues.set, number: clues.number, artist: clues.artist, year: clues.year, modernFooter: clues.modernFooter, lang: clues.lang };
+
+    if (!clues.title && !clues.set) {
+      if (!seen.quad && blank.current >= 2) {
+        // card taken away: the next one may be another copy of the same card
+        lastName.current = null;
+        pending.current = null;
+        setSeenName(null);
+        setPhase('searching');
+      } else if (seen.quad) {
+        unread.current++;
+        setPhase((p) => (p === 'hold' ? 'hold' : steady ? 'locked' : 'found'));
       }
-      setPhase((p) => (p === 'hold' ? 'hold' : 'reading'));
-      const m = await identify(clues, seen.border);
-      if (!m) {
-        misses.current++;
-        setPhase('unsure');
-        return null;
-      }
-      misses.current = 0;
-      if (!manual && m.key === lastKey.current) {
-        setPhase('hold');
-        return null;
-      }
-      if (!manual && m.confidence === 'name' && pending.current !== m.key) {
-        pending.current = m.key; // see it once more before trusting a name-only read
-        return null;
-      }
-      pending.current = null;
-      if (!cb.current(m.card)) return null;
-      lastKey.current = m.key;
-      setPhase('locked');
-      return m.card;
-    } finally {
-      busy.current = false;
+      return null;
     }
+    unread.current = 0;
+
+    // instant name from the on-phone list
+    const fast = clues.title ? quickName(clues.title) : null;
+    if (!manual && fast && lastName.current && sameName(fast, lastName.current)) {
+      setPhase('hold');
+      return null;
+    }
+    if (fast) setSeenName(fast);
+    setPhase('reading');
+
+    const m = await identify(clues, seen.border);
+    if (!m) {
+      setPhase('unsure');
+      return null;
+    }
+    if (!manual && lastName.current && sameName(m.card.name, lastName.current)) {
+      setPhase('hold');
+      return null;
+    }
+    // a shaky name-only read must be seen twice; a clean one is trusted straight away
+    const clean = m.confidence === 'exact' || (fast && sameName(fast, m.card.name) && clues.title && sameName(clues.title, m.card.name));
+    if (!manual && !clean && pending.current !== m.card.name) {
+      pending.current = m.card.name;
+      return null;
+    }
+    pending.current = null;
+    if (!cbs.current.onCard(m.card)) return null;
+    lastName.current = m.card.name;
+    setSeenName(m.card.name);
+    setPhase('matched');
+
+    // background: confirm the printing by its artwork
+    if (m.confidence !== 'exact' && seen.art && cbs.current.onRefine) {
+      refineByArt(m, seen.art)
+        .then((better) => better && cbs.current.onRefine?.(m.card.uid, better.card))
+        .catch(() => {});
+    }
+    return m.card;
   }, []);
+
+  const once = useCallback(
+    async (manual: boolean): Promise<ScannedCard | null> => {
+      const c = cam.current;
+      if (!c || busy.current || !geo.current.finder.w) return null;
+      busy.current = true;
+      try {
+        // fast frame first; a real photo when the frame copy isn't available, on the orb
+        // tap, or when a card has sat there unread for a few looks (focus / glare)
+        const wantPhoto = manual || unread.current >= 4;
+        let seen = wantPhoto ? null : await glance(c, geo.current.finder, geo.current.card);
+        if (!seen) {
+          if (!wantPhoto) unread.current = Math.max(unread.current, 4); // preview copy failed: photos it is
+          seen = await look(c, geo.current.finder, geo.current.card);
+          if (unread.current >= 4) unread.current = 0;
+        }
+        if (!seen) return null;
+        return await handle(seen, manual);
+      } finally {
+        busy.current = false;
+      }
+    },
+    [handle]
+  );
 
   useEffect(() => {
     if (!enabled) {
       setPhase('off');
       setQuad(null);
+      setSeenName(null);
       return;
     }
     let alive = true;
@@ -111,7 +168,7 @@ export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
     (async () => {
       while (alive) {
         await once(false);
-        await new Promise((r) => setTimeout(r, 120));
+        await new Promise((r) => setTimeout(r, 40));
       }
     })();
     return () => {
@@ -119,16 +176,8 @@ export function useAutoScanner({ cam, finder, card, enabled, onCard }: Opts) {
     };
   }, [enabled]);
 
-  /** Orb tap: read right now and add even if it's the same card again. */
-  const scanNow = useCallback(() => once(true), []);
+  /** read right now (sharp photo) and add even if it's the same card again */
+  const scanNow = useCallback(() => once(true), [once]);
 
-  return { phase, lastMs, scanNow, quad, hint };
+  return { phase, progress: PROGRESS[phase], lastMs, scanNow, quad, hint, seenName };
 }
-
-const pick = (c: { set: string | null; number: string | null; artist: string | null; year: number | null; modernFooter: boolean }) => ({
-  set: c.set,
-  number: c.number,
-  artist: c.artist,
-  year: c.year,
-  modernFooter: c.modernFooter,
-});

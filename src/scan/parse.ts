@@ -18,7 +18,11 @@ export interface Clues {
   artist: string | null;
   year: number | null;
   modernFooter: boolean; // has the "SET • EN" line (2015+ frames)
+  /** Scryfall language code from the footer ("SET • DE" → "de"), null if not printed */
+  lang?: string | null;
 }
+
+const LANG_CODE: Record<string, string> = { EN: 'en', DE: 'de', FR: 'fr', IT: 'it', ES: 'es', SP: 'es', PT: 'pt', JA: 'ja', JP: 'ja', KO: 'ko', KR: 'ko', RU: 'ru', ZHS: 'zhs', ZHT: 'zht', CS: 'zhs', CT: 'zht', PH: 'ph' };
 
 const LANGS = 'EN|DE|FR|IT|ES|SP|PT|JA|JP|KO|KR|RU|ZHS|ZHT|CS|CT|PH';
 
@@ -60,7 +64,7 @@ export function setCodeVariants(code: string): string[] {
   return [...out];
 }
 
-export function parseFooter(text: string): Pick<Clues, 'set' | 'number' | 'rarity' | 'artist' | 'year' | 'modernFooter'> {
+export function parseFooter(text: string): Pick<Clues, 'set' | 'number' | 'rarity' | 'artist' | 'year' | 'modernFooter' | 'lang'> {
   const t = text.replace(/[|]/g, 'I').replace(/\r/g, '');
   const up = t.toUpperCase();
   let set: string | null = null;
@@ -69,7 +73,7 @@ export function parseFooter(text: string): Pick<Clues, 'set' | 'number' | 'rarit
 
   // "DSC • EN" / "M19 · EN" / "MKM*EN" / "DSC - EN"
   // a separator is required, so names like STEPHEN don't read as set "STEPH" + "EN"
-  const sl = up.match(new RegExp(`\\b([A-Z0-9]{3,5})(?:\\s*[•·*.,\\-–]\\s*|\\s+)(?:${LANGS})\\b`));
+  const sl = up.match(new RegExp(`\\b([A-Z0-9]{3,5})(?:\\s*[•·*.,\\-–]\\s*|\\s+)(${LANGS})\\b`));
   if (sl && !/^\d+$/.test(sl[1])) set = sl[1];
 
   // "0114/0287 U" or "114/280 U"
@@ -102,7 +106,7 @@ export function parseFooter(text: string): Pick<Clues, 'set' | 'number' | 'rarit
   const y = t.match(/(?:©|\(c\)|&)\s*((?:19|20)\d{2})/i) ?? t.match(/\b((?:199[3-9]|20[0-4]\d))\s*Wizards/i);
   const year = y ? parseInt(y[1], 10) : null;
 
-  return { set, number, rarity, artist, year, modernFooter: !!sl };
+  return { set, number, rarity, artist, year, modernFooter: !!sl, lang: sl ? LANG_CODE[sl[2]] ?? null : null };
 }
 
 export function cluesFrom(titleBlocks: string[], footerBlocks: string[]): Clues {

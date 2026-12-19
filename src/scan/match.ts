@@ -4,7 +4,13 @@ import { mapCard, scryGet as realGet } from '../services/scryfall';
 /** swappable for tests */
 let scryGet: (path: string) => Promise<any> = realGet;
 export const __setFetcher = (f: (path: string) => Promise<any>) => (scryGet = f);
-import { Clues, nameMatch, setCodeVariants } from './parse';
+import { Clues, nameMatch, norm, setCodeVariants } from './parse';
+import { matchName, namesReady } from './names';
+import { artDistance } from '../../modules/dropscan-vision';
+
+/** swappable for tests */
+let artDist: (sig: number[], urls: string[]) => Promise<number[]> = artDistance;
+export const __setArtDistance = (f: typeof artDist) => (artDist = f);
 
 /**
  * Clues → exact printing.
@@ -19,6 +25,8 @@ export interface Match {
   card: ScannedCard;
   confidence: 'exact' | 'name';
   key: string; // print identity for de-duplication
+  /** other printings that fit the clues about as well, for the art check */
+  candidates?: any[];
 }
 
 const printCache = new Map<string, any | null>(); // "set/num" → raw card | null
@@ -44,9 +52,22 @@ async function bySetNumber(set: string, num: string): Promise<any | null> {
   return null;
 }
 
+/** Card name from the OCR'd title: the on-phone list first (instant), Scryfall if it isn't loaded yet. */
+export function quickName(title: string): string | null {
+  if (!namesReady()) return null;
+  const hit = matchName(title);
+  return hit && hit.score >= 0.72 ? hit.name : null;
+}
+
 async function resolveName(title: string): Promise<string | null> {
   const k = title.toLowerCase();
   if (nameCache.has(k)) return nameCache.get(k)!;
+  if (namesReady()) {
+    // the full list is on the phone: if it has no close name, Scryfall won't either
+    const q = quickName(title);
+    nameCache.set(k, q);
+    return q;
+  }
   let name: string | null = null;
   try {
     name = (await scryGet(`/cards/named?fuzzy=${encodeURIComponent(title)}`)).name;
@@ -95,18 +116,53 @@ function score(c: any, clues: Clues, border: Border) {
   return s;
 }
 
+/** A non-English card: Scryfall can search printed (foreign) names too. */
+async function foreign(title: string, lang: string | null | undefined): Promise<any | null> {
+  const q = `${title}${lang && lang !== 'en' ? ` lang:${lang}` : ' -lang:en'}`;
+  try {
+    const r = await scryGet(`/cards/search?q=${encodeURIComponent(q)}&include_multilingual=true&unique=prints`);
+    let best: any = null;
+    let bestS = 0;
+    for (const c of r.data ?? []) {
+      const printed = c.printed_name ?? c.card_faces?.[0]?.printed_name ?? c.name;
+      const sc = Math.max(nameMatch(title, printed), nameMatch(title, c.name));
+      if (sc > bestS) {
+        bestS = sc;
+        best = c;
+      }
+    }
+    return bestS >= 0.7 ? best : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function identify(clues: Clues, border: Border): Promise<Match | null> {
   // 1. exact printing from the footer
   if (clues.set && clues.number) {
     const c = await bySetNumber(clues.set, clues.number);
-    if (c && (!clues.title || nameMatch(clues.title, c.name) >= 0.55)) {
+    if (c && (!clues.title || nameMatch(clues.title, c.name) >= 0.55 || (c.lang && c.lang !== 'en'))) {
       return { card: mapCard(c, onlyFoil(c)), confidence: 'exact', key: c.id };
     }
+    // a foreign printing has the same set/number, in another language
+    if (c && clues.lang && clues.lang !== 'en') {
+      try {
+        const f = await scryGet(`/cards/${String(c.set).toLowerCase()}/${encodeURIComponent(c.collector_number)}/${clues.lang}`);
+        return { card: mapCard(f, onlyFoil(f)), confidence: 'exact', key: f.id };
+      } catch {}
+    }
   }
-  // 2. by name, then choose the printing
   if (!clues.title) return null;
+
+  // 2. foreign card: the footer says so, or the title isn't an English card name
   const name = await resolveName(clues.title);
-  if (!name) return null;
+  if (!name || (clues.lang && clues.lang !== 'en')) {
+    const f = await foreign(clues.title, clues.lang);
+    if (f) return { card: mapCard(f, onlyFoil(f)), confidence: 'name', key: f.id };
+    if (!name) return null;
+  }
+
+  // 3. by name, then choose the printing
   let prints: any[] = [];
   try {
     prints = await printsOf(name);
@@ -119,21 +175,47 @@ export async function identify(clues: Clues, border: Border): Promise<Match | nu
       return null;
     }
   }
-  let best = prints[0];
-  let bestScore = -99;
-  let second = -99;
-  for (const p of prints) {
-    const sc = score(p, clues, border);
-    if (sc > bestScore) {
-      second = bestScore;
-      best = p;
-      bestScore = sc;
-    } else if (sc > second) second = sc;
-  }
+  const scored = prints.map((p) => ({ p, s: score(p, clues, border) })).sort((a, b) => b.s - a.s);
+  const best = scored[0];
+  const second = scored[1]?.s ?? -99;
   // certain when the clues clearly single out one printing (e.g. artist + © year + border all agree)
-  const exactish = bestScore >= 7 && bestScore - second >= 3;
-  return { card: mapCard(best, onlyFoil(best)), confidence: exactish ? 'exact' : 'name', key: best.id };
+  const exactish = best.s >= 7 && best.s - second >= 3;
+  const candidates = exactish ? [] : scored.filter((x) => x.s >= best.s - 3).slice(0, 16).map((x) => x.p);
+  return { card: mapCard(best.p, onlyFoil(best.p)), confidence: exactish ? 'exact' : 'name', key: best.p.id, candidates };
 }
+
+const artOf = (c: any): string | undefined => c.image_uris?.art_crop ?? c.card_faces?.[0]?.image_uris?.art_crop;
+
+/**
+ * Pick the printing whose artwork looks most like the card in the camera.
+ * Returns the better printing, or null when the current pick already looks best
+ * (or nothing is clearly closer).
+ */
+export async function refineByArt(m: Match, art: number[] | null | undefined): Promise<Match | null> {
+  if (!art?.length || !m.candidates || m.candidates.length < 2) return null;
+  const withArt = m.candidates.filter((c) => artOf(c));
+  // reprints often share art: only distinct pictures need comparing
+  const byUrl = new Map<string, any>();
+  for (const c of withArt) {
+    const u = artOf(c)!;
+    if (!byUrl.has(u)) byUrl.set(u, c);
+  }
+  if (byUrl.size < 2) return null;
+  const urls = [...byUrl.keys()];
+  const d = await artDist(art, urls);
+  let bi = -1;
+  for (let i = 0; i < d.length; i++) if (d[i] < 9 && (bi < 0 || d[i] < d[bi])) bi = i;
+  if (bi < 0 || d[bi] > 0.55) return null;
+  // must be clearly closer than the art of the current pick
+  const cur = urls.indexOf(m.card.artCrop ?? '');
+  if (cur === bi) return null;
+  if (cur >= 0 && d[cur] - d[bi] < 0.08) return null;
+  const c = byUrl.get(urls[bi]);
+  return { card: { ...mapCard(c, onlyFoil(c)), uid: m.card.uid, foil: m.card.foil, scannedAt: m.card.scannedAt }, confidence: 'name', key: c.id };
+}
+
+/** Same name? (for de-duplicating repeat reads while the card is still in view) */
+export const sameName = (a: string, b: string) => norm(a) === norm(b);
 
 /** Some printings only exist in foil; everything else starts as non-foil (tap to change). */
 const onlyFoil = (c: any) => !(c.finishes ?? ['nonfoil']).includes('nonfoil');

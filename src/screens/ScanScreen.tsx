@@ -30,6 +30,7 @@ import QuestSheet from '../components/QuestSheet';
 import { dayKey, questsFor } from '../services/quests';
 import { Corner, Rune, Sparkle } from '../components/Runes';
 import { Btn, Input, Panel, Sheet, Txt } from '../components/ui';
+import { langName } from '../services/langs';
 
 const { width: SW } = Dimensions.get('window');
 const MAX_CARD_W = Math.min(SW * 0.42, 210);
@@ -48,13 +49,15 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
   const [amend, setAmend] = useState<ScannedCard | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [questOpen, setQuestOpen] = useState(false);
+  const [pileOpen, setPileOpen] = useState(false);
   const [pops, setPops] = useState<{ id: string; text: string; color: string; big: boolean }[]>([]);
   const [, tick] = useState(0);
   const [perm, requestPerm] = useCameraPermissions();
   const [finderH, setFinderH] = useState(0);
   const [finderW, setFinderW] = useState(0);
   const reveal = useRef(new Animated.Value(0)).current;
-  const CARD_W = finderH ? Math.max(90, Math.min(MAX_CARD_W, (finderH - 48) / 1.4)) : MAX_CARD_W;
+  // the guide frame: a big card shape a little above the middle (the controls sit at the bottom)
+  const CARD_W = finderH ? Math.max(120, Math.min(finderW * 0.72, (finderH * 0.6) / 1.4)) : MAX_CARD_W;
 
   const last = session.find((c) => c.uid === lastUid) ?? null;
   const beam = useRef(new Animated.Value(0)).current;
@@ -127,7 +130,7 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
       if (size) setPicSize(size);
     } catch {}
   }, []);
-  const cardRect = { x: (finderW - CARD_W) / 2, y: (finderH - CARD_W * 1.4) / 2, w: CARD_W, h: CARD_W * 1.4 };
+  const cardRect = { x: (finderW - CARD_W) / 2, y: Math.max(70, (finderH - CARD_W * 1.4) / 2 - 30), w: CARD_W, h: CARD_W * 1.4 };
 
   /** A card was identified (or demo-scanned): add it and celebrate. Returns false if out of scans. */
   const commit = useCallback((card: ScannedCard, manual: boolean) => {
@@ -156,45 +159,58 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
     cam: camRef,
     finder: { w: finderW, h: finderH },
     card: cardRect,
-    enabled: cameraMode && camReady && active && settings.autoScan && !adOpen && !saveOpen && !amend && !bulkOpen && !questOpen,
+    enabled: cameraMode && camReady && active && settings.autoScan && !adOpen && !saveOpen && !amend && !bulkOpen && !questOpen && !pileOpen,
     onCard: (c) => commit(c, false),
+    onRefine: (uid, better) => {
+      const cur = useStore.getState().session.find((x) => x.uid === uid);
+      if (!cur || cur.id === better.id) return;
+      useStore.getState().updateScan(uid, { ...better, foil: cur.foil, condition: cur.condition });
+      showToast(`Printing matched by its art: ${better.setName}`);
+    },
   });
 
-  // ---- orb tap: scan right now ----
-  const doScan = useCallback(async () => {
-    if (scanning) return;
-    if (useStore.getState().needsAd()) {
-      setAdOpen(true);
-      return;
+  // a soft tick when the card locks in
+  const prevPhase = useRef(engine.phase);
+  useEffect(() => {
+    if (engine.phase === 'locked' && prevPhase.current === 'found') {
+      buzz('tap');
+      play('tap', { ui: true });
     }
+    prevPhase.current = engine.phase;
+  }, [engine.phase]);
+
+  // ---- the orb: Auto on / off (long-press: read this one right now) ----
+  const forceScan = useCallback(async () => {
+    if (scanning || !cameraMode) return;
     setScanning(true);
     buzz('tap');
     play('scan');
+    const got = await engine.scanNow();
+    setScanning(false);
+    if (!got) showToast("Couldn't read that one. Hold it flat inside the frame.");
+  }, [scanning, cameraMode]);
+
+  const orbTap = useCallback(async () => {
     if (cameraMode) {
-      const got = await engine.scanNow();
-      setScanning(false);
-      if (!got && !useStore.getState().needsAd()) showToast("Couldn't read that one. Hold it flat inside the frame.");
+      const on = !useStore.getState().settings.autoScan;
+      st.setSettings({ autoScan: on });
+      buzz('tap');
+      play(on ? 'scan' : 'tap', { ui: !on });
+      showToast(on ? 'Auto Scry on: hold up a card' : 'Auto Scry paused');
+      return;
+    }
+    if (Platform.OS !== 'web' && perm && !perm.granted) {
+      requestPerm();
       return;
     }
     // no camera here (browser preview): demo cards so the rest of the app can be tried
-    beam.setValue(0);
-    const sweep = Animated.loop(
-      Animated.sequence([
-        Animated.timing(beam, { toValue: 1, duration: 480, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-        Animated.timing(beam, { toValue: 0, duration: 480, easing: Easing.inOut(Easing.sin), useNativeDriver: true }),
-      ])
-    );
-    sweep.start();
+    if (scanning) return;
+    setScanning(true);
+    play('scan');
     const [card] = await Promise.all([scanner.scan({ boostDrops: true }), new Promise((r) => setTimeout(r, 720))]);
-    sweep.stop();
     setScanning(false);
     commit(card, true);
-  }, [scanning, cameraMode]);
-
-  const beamY = beam.interpolate({ inputRange: [0, 1], outputRange: [0, CARD_W * 1.4] });
-  const cardScale = cardIn.interpolate({ inputRange: [0, 1], outputRange: [0.85, 1] });
-  const cardRot = cardIn.interpolate({ inputRange: [0, 1], outputRange: ['80deg', '0deg'] });
-  const cardOp = cardIn.interpolate({ inputRange: [0, 0.3, 1], outputRange: [0, 1, 1] });
+  }, [scanning, cameraMode, perm?.granted]);
 
   const lastTier = last ? tierFor(last.priceUsd, settings.dropThreshold) : 'bulk';
   const showCamera = active && Platform.OS !== 'web' && perm?.granted;
@@ -203,258 +219,162 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
   }, [showCamera]);
   const confettiKind = drop ? (settings.confetti === 'auto' ? AUTO_CONFETTI[drop.tier] : settings.confetti) : 'mana';
 
-  // what the frame shows: gold while looking, blue once a card is being read / has been read
   const ph = scanning ? 'reading' : engine.phase;
-  const outlineQuad = engine.quad ?? (ph === 'reading' || ph === 'locked' || ph === 'hold' ? rectQuad(cardRect) : null);
-  const frameColor = ph === 'reading' || ph === 'locked' || ph === 'hold' ? SCAN_BLUE : ph === 'unsure' ? t.value : t.accent;
+  const done = ph === 'matched' || ph === 'hold';
+  const progress = scanning ? 0.8 : engine.progress;
+  // the outline: the card's real edges, or the guide frame while a read is under way without them
+  const outlineQuad = engine.quad ?? (ph === 'reading' || done ? rectQuad(cardRect) : null);
+  const frameColor = ph === 'unsure' ? t.value : ph === 'searching' || ph === 'off' ? alpha('#FFFFFF', 0.7) : SCAN_BLUE;
   const status =
     !cameraMode
       ? Platform.OS === 'web'
-        ? 'Browser preview: demo cards (the phone app uses the camera)'
+        ? 'Browser preview: touch the orb for demo cards'
         : perm && !perm.granted
-        ? 'DropScan needs the camera to read your cards'
+        ? 'Touch the orb to allow the camera'
         : 'Starting the camera…'
       : engine.hint === 'closer'
       ? 'Move closer so the card fills the frame'
-      : ph === 'reading'
-      ? engine.hint === 'steady'
-        ? 'Found it. Hold steady…'
-        : 'Reading…'
+      : ph === 'found'
+      ? 'Card found…'
       : ph === 'locked'
+      ? engine.hint === 'steady' ? 'Locked. Focusing…' : 'Locked in…'
+      : ph === 'reading'
+      ? 'Reading…'
+      : ph === 'matched'
       ? 'Got it. Next card!'
       : ph === 'hold'
       ? 'Swap in the next card'
       : ph === 'unsure'
       ? "Can't make it out. Hold it flat, fill the frame"
       : ph === 'off'
-      ? 'Auto is off. Touch the orb to scan'
-      : 'Looking for a card…';
+      ? 'Auto Scry is paused. Touch the orb'
+      : 'Hold a card up to the camera';
 
   return (
-    <View style={{ flex: 1 }}>
-      {/* masthead */}
-      <View style={s.top}>
-        <View style={{ flex: 1 }}>
-          <View style={{ flexDirection: 'row', alignItems: 'baseline' }}>
-            <Txt v="display" style={{ fontSize: 24 }}>
-              Drop
-            </Txt>
-            <Txt v="display" style={{ fontSize: 24 }} color={t.accent}>
-              Scan
-            </Txt>
-          </View>
-          <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, marginTop: 2 }}>
-            <Txt v="label" color={t.value}>
-              LV {lvl.level}
-            </Txt>
-            <View style={{ width: 64, height: 3, backgroundColor: t.line }}>
-              <View style={{ height: 3, width: `${lvl.pct * 100}%`, backgroundColor: t.value }} />
-            </View>
-            <Txt v="flavor" style={{ fontSize: 12 }}>
-              {RANKS[Math.min(RANKS.length - 1, Math.floor((lvl.level - 1) / 3))]}
-            </Txt>
-          </View>
-        </View>
-        <View style={[s.mana, { borderColor: alpha(mana.color, 0.7) }]}>
-          <View style={[s.vial, { backgroundColor: mana.color }]} />
-          <Txt v="bodyBold" color={mana.color} style={{ fontSize: 13 }}>
-            {mana.text}
-          </Txt>
-        </View>
-      </View>
+    <View
+      style={{ flex: 1, backgroundColor: '#000' }}
+      onLayout={(e) => {
+        setFinderH(e.nativeEvent.layout.height);
+        setFinderW(e.nativeEvent.layout.width);
+      }}
+    >
+      {/* the whole screen is the scrying window */}
+      {showCamera ? (
+        <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" pictureSize={picSize} onCameraReady={onCamReady} animateShutter={false} mute autofocus="on" />
+      ) : (
+        <LinearGradient colors={[alpha(t.orb[2], 0.9), t.bg, alpha(t.orb[2], 0.6)]} style={StyleSheet.absoluteFill} />
+      )}
+      {/* soft vignette top and bottom so the controls read over any background */}
+      <LinearGradient pointerEvents="none" colors={['#000000B3', 'transparent']} style={[s.fadeTop]} />
+      <LinearGradient pointerEvents="none" colors={['transparent', '#000000CC']} style={[s.fadeBottom]} />
 
-      {/* streak + quests */}
-      <Pressable onPress={() => setQuestOpen(true)} style={[s.questRow, { borderColor: ready.length ? t.value : t.line }]}>
-        <Rune name="kenaz" size={16} color={streakLit ? t.accent : t.dim} glow={streakLit ? t.accent : undefined} />
-        <Txt v="bodyBold" color={streakLit ? t.ink : t.faded} style={{ fontSize: 13 }}>
-          {st.streak.count ? `${st.streak.count}-day streak` : 'Start a streak'}
-        </Txt>
-        <View style={{ flex: 1 }} />
-        {ready.length ? (
-          <Txt v="label" color={t.value}>
-            {ready.length} TO CLAIM ›
-          </Txt>
-        ) : (
-          <Txt v="label">QUESTS {doneCount}/3 ›</Txt>
-        )}
-      </Pressable>
-
-      {/* ledger */}
-      <View>
-      <Panel wrap={{ marginHorizontal: 14, marginTop: 8 }} style={{ flexDirection: 'row', alignItems: 'center', paddingVertical: 10 }} onPress={() => setBulkOpen(true)}>
-        <View style={{ flex: 1 }}>
-          <Txt v="label">NET THIS PILE</Txt>
-          <RollingNumber value={net} format={(n) => `${n >= 0 ? '+' : ''}${money(n)}`} color={net >= 0 ? t.good : t.bad} style={{ fontSize: 30, lineHeight: 34 }} />
-          <Txt v="small">
-            {session.length} {session.length === 1 ? 'card' : 'cards'} · {drops} {drops === 1 ? 'drop' : 'drops'} · {activeSource() === 'auto' ? 'Auto prices' : SOURCE[activeSource() as Exclude<typeof settings.priceSource, 'auto'>].name}
-          </Txt>
-        </View>
-        <View style={{ width: 1, alignSelf: 'stretch', backgroundColor: t.line, marginHorizontal: 12 }} />
-        <View style={{ minWidth: 110, gap: 3 }}>
-          <LedgerLine k="Pulled" v={<RollingNumber v="bodyBold" value={value} format={(n) => money(n)} color={t.value} />} />
-          <LedgerLine k="Paid" v={money(cost)} />
-          <LedgerLine k="Return" v={cost > 0 ? `${roi >= 0 ? '+' : ''}${roi.toFixed(0)}%` : '—'} c={roi >= 0 ? t.good : t.bad} />
-        </View>
-      </Panel>
-      {pops.map((p) => (
-        <FloatUp key={p.id} text={p.text} color={p.color} big={p.big} onDone={() => setPops((x) => x.filter((y) => y.id !== p.id))} />
-      ))}
-      </View>
-
-      {/* scrying window */}
-      <View style={[s.finder, { borderColor: t.line }]} onLayout={(e) => {
-          setFinderH(e.nativeEvent.layout.height);
-          setFinderW(e.nativeEvent.layout.width);
-        }}>
-        {showCamera ? (
-          <CameraView ref={camRef} style={StyleSheet.absoluteFill} facing="back" pictureSize={picSize} onCameraReady={onCamReady} animateShutter={false} mute autofocus="on" />
-        ) : (
-          <LinearGradient colors={[alpha(t.orb[2], 0.9), t.bg, alpha(t.orb[2], 0.6)]} style={StyleSheet.absoluteFill} />
-        )}
-        {/* darken everything except the card window */}
-        {finderH ? (
-          <>
-            <View pointerEvents="none" style={[s.shade, { top: 0, left: 0, right: 0, height: cardRect.y - 4 }]} />
-            <View pointerEvents="none" style={[s.shade, { top: cardRect.y + cardRect.h + 4, left: 0, right: 0, bottom: 0 }]} />
-            <View pointerEvents="none" style={[s.shade, { top: cardRect.y - 4, left: 0, width: cardRect.x - 4, height: cardRect.h + 8 }]} />
-            <View pointerEvents="none" style={[s.shade, { top: cardRect.y - 4, right: 0, width: cardRect.x - 4, height: cardRect.h + 8 }]} />
-          </>
-        ) : null}
-        {finderH ? <MagicCircle t={t} size={Math.min(finderW * 0.98, finderH * 1.08)} active={ph === 'reading'} /> : null}
-        <View style={{ width: CARD_W + 30, height: CARD_W * 1.4 + 30, alignItems: 'center', justifyContent: 'center' }}>
+      {/* guide corners: where to hold the card */}
+      {finderH && !engine.quad ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: cardRect.x - 15, top: cardRect.y - 15, width: cardRect.w + 30, height: cardRect.h + 30 }}>
           {[0, 90, 180, 270].map((r) => (
             <View key={r} style={[s.corner, r === 0 && { top: 0, left: 0 }, r === 90 && { top: 0, right: 0 }, r === 180 && { bottom: 0, right: 0 }, r === 270 && { bottom: 0, left: 0 }, { transform: [{ rotate: `${r}deg` }] }]}>
               <Corner color={frameColor} />
             </View>
           ))}
-          {last && !scanning && lastTier !== 'bulk' ? <RarityBurst key={'rb' + last.uid} color={TIER_META[lastTier].color} size={CARD_W * 2.2} strength={lastTier === 'jackpot' ? 2 : 1} /> : null}
           {!cameraMode && last && !scanning ? (
-            <Animated.View style={{ opacity: cardOp, transform: [{ perspective: 900 }, { scale: cardScale }, { rotateY: cardRot }] }}>
-              <CardArt card={last} width={CARD_W} zoomable glow={lastTier !== 'bulk' ? TIER_META[lastTier].color : undefined} />
-            </Animated.View>
-          ) : !cameraMode && !scanning ? (
-            <View style={{ alignItems: 'center', paddingHorizontal: 18 }}>
-              <Rune name="algiz" size={34} color={t.dim} />
-              <Txt v="flavor" style={{ textAlign: 'center', marginTop: 10 }}>
-                {perm && !perm.granted && Platform.OS !== 'web' ? 'Allow the camera and DropScan reads each card as you hold it here.' : 'Hold a card still inside the frame, then touch the orb.'}
-              </Txt>
-              {perm && !perm.granted && Platform.OS !== 'web' ? <Btn title="Allow camera" style={{ marginTop: 12 }} onPress={requestPerm} /> : null}
+            <View style={{ position: 'absolute', left: 15, top: 15 }}>
+              <CardArt card={last} width={cardRect.w} zoomable glow={lastTier !== 'bulk' ? TIER_META[lastTier].color : undefined} />
             </View>
           ) : null}
-          {!cameraMode && scanning && (
-            <Animated.View style={[s.beam, { transform: [{ translateY: beamY }] }]}>
-              <LinearGradient colors={['transparent', alpha(t.accent, 0.5), t.orb[0], alpha(t.accent, 0.5), 'transparent']} start={{ x: 0, y: 0 }} end={{ x: 1, y: 0 }} style={{ flex: 1 }} />
-            </Animated.View>
-          )}
         </View>
+      ) : null}
 
-        {/* the blue outline hugging the card the camera found */}
-        {cameraMode && (outlineQuad) ? <CardOutline quad={outlineQuad} mode={ph === 'locked' || ph === 'hold' ? ph : 'reading'} label={ph === 'locked' || ph === 'hold' ? last?.name : null} /> : null}
+      {/* the outline hugging the card, filling up as the read gets closer */}
+      {cameraMode && outlineQuad ? <CardOutline quad={outlineQuad} progress={progress} done={done} label={done ? last?.name ?? engine.seenName : engine.seenName} /> : null}
+      {last && !scanning && lastTier !== 'bulk' && done ? (
+        <View pointerEvents="none" style={{ position: 'absolute', left: cardRect.x + cardRect.w / 2 - cardRect.w * 1.1, top: cardRect.y + cardRect.h / 2 - cardRect.w * 1.1 }}>
+          <RarityBurst key={'rb' + last.uid} color={TIER_META[lastTier].color} size={cardRect.w * 2.2} strength={lastTier === 'jackpot' ? 2 : 1} />
+        </View>
+      ) : null}
+      <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: SCAN_BLUE, opacity: reveal }]} />
 
-        {/* last identified card, tucked in the corner so the camera stays clear */}
-        {cameraMode && last ? (
-          <Animated.View style={[s.thumb, { opacity: cardOp, transform: [{ scale: cardScale }] }]}>
-            <CardArt card={last} width={58} zoomable glow={lastTier !== 'bulk' ? TIER_META[lastTier].color : SCAN_BLUE} />
-          </Animated.View>
+      {/* top strip: level · pile value · quests */}
+      <View style={s.topBar}>
+        <Pressable onPress={() => setBulkOpen(true)} style={[s.chip, { borderColor: alpha(t.accent, 0.5) }]}>
+          <Txt v="label" color={t.value}>
+            LV {lvl.level}
+          </Txt>
+          <RollingNumber v="bodyBold" value={net} format={(n) => `${n >= 0 ? '+' : ''}${money(n)}`} color={net >= 0 ? t.good : t.bad} style={{ fontSize: 14 }} />
+          <Txt v="small" color="#ddd">
+            {session.length} {session.length === 1 ? 'card' : 'cards'}
+            {cost > 0 ? ` · ${roi >= 0 ? '+' : ''}${roi.toFixed(0)}%` : ''}
+          </Txt>
+        </Pressable>
+        <View style={{ flex: 1 }} />
+        {ADS_ENABLED ? (
+          <View style={[s.chip, { borderColor: alpha(mana.color, 0.6) }]}>
+            <Txt v="bodyBold" color={mana.color} style={{ fontSize: 12 }}>
+              {mana.text}
+            </Txt>
+          </View>
         ) : null}
-
-        {/* reveal flash */}
-        <Animated.View pointerEvents="none" style={[StyleSheet.absoluteFill, { backgroundColor: SCAN_BLUE, opacity: reveal }]} />
-        <View pointerEvents="none" style={[s.statusPill, { borderColor: alpha(frameColor, 0.7) }]}>
+        <Pressable onPress={() => setQuestOpen(true)} style={[s.chip, { borderColor: ready.length ? t.value : alpha('#FFFFFF', 0.25) }]}>
+          <Rune name="kenaz" size={14} color={streakLit ? t.accent : '#aaa'} glow={streakLit ? t.accent : undefined} />
+          <Txt v="label" color={ready.length ? t.value : '#ddd'}>
+            {ready.length ? `${ready.length} TO CLAIM` : `${st.streak.count || 0}🔥 ${doneCount}/3`}
+          </Txt>
+        </Pressable>
+      </View>
+      <View pointerEvents="none" style={s.statusWrap}>
+        <View style={[s.statusPill, { borderColor: alpha(frameColor, 0.7) }]}>
           <View style={[s.statusDot, { backgroundColor: frameColor }]} />
-          <Txt v="bodyBold" style={{ fontSize: 12 }} color={t.ink}>
+          <Txt v="bodyBold" style={{ fontSize: 12 }} color="#fff">
             {status}
           </Txt>
         </View>
       </View>
+      {pops.map((p) => (
+        <FloatUp key={p.id} text={p.text} color={p.color} big={p.big} onDone={() => setPops((x) => x.filter((y) => y.id !== p.id))} />
+      ))}
 
-      {/* the reading */}
-      <View style={s.result}>
-        {last ? (
-          <>
-            <View style={{ flex: 1 }}>
-              <Txt v="title" numberOfLines={1} style={{ fontSize: 19 }}>
-                {last.name}
-              </Txt>
-              <Txt v="small" numberOfLines={1} style={{ marginTop: 1 }}>
-                {last.setName} · {last.setCode} #{last.collectorNumber}
-                {last.condition && last.condition !== 'NM' ? ` · ${last.condition}` : ''}
-              </Txt>
-              <View style={{ flexDirection: 'row', gap: 6, marginTop: 6, alignItems: 'center' }}>
-                <View style={[s.tag, { borderColor: RARITY_COLOR[last.rarity] }]}>
-                  <Txt v="label" color={RARITY_COLOR[last.rarity]} style={{ fontSize: 9 }}>
-                    {last.rarity.toUpperCase()}
-                  </Txt>
-                </View>
-                <Pressable onPress={() => st.toggleFoil(last.uid)} style={[s.tag, { borderColor: last.foil ? t.accent : t.line, flexDirection: 'row', gap: 4, alignItems: 'center' }]}>
-                  {last.foil ? <Sparkle size={9} color={t.accent} /> : null}
-                  <Txt v="label" color={last.foil ? t.accent : t.faded} style={{ fontSize: 9 }}>
-                    {last.foil ? 'FOIL' : 'NON-FOIL'}
-                  </Txt>
-                </Pressable>
-                <Pressable onPress={() => setAmend(last)} hitSlop={8}>
-                  <Txt v="small" color={t.accent} style={{ textDecorationLine: 'underline' }}>
-                    wrong card?
+      {/* bottom: last card · the orb · the pile */}
+      <View style={s.bottom}>
+        <View style={s.side}>
+          {last ? (
+            <>
+              <View>
+                <CardArt card={last} width={52} zoomable glow={lastTier !== 'bulk' ? TIER_META[lastTier].color : SCAN_BLUE} />
+                <Pressable onPress={() => setAmend(last)} hitSlop={10} style={[s.fixBadge, { backgroundColor: t.panel, borderColor: t.accent }]}>
+                  <Txt v="bodyBold" color={t.accent} style={{ fontSize: 11 }}>
+                    ⇄
                   </Txt>
                 </Pressable>
               </View>
-            </View>
-            <RollingNumber key={last.uid} from={0} value={last.priceUsd ?? 0} format={(n) => (last.priceUsd == null ? '—' : money(n))} style={{ fontSize: 28, marginLeft: 10 }} color={lastTier === 'bulk' ? t.ink : TIER_META[lastTier].color} duration={lastTier === 'bulk' ? 300 : 900} />
-          </>
-        ) : (
-          <Txt v="flavor">The pile awaits. First scan is always the hardest.</Txt>
-        )}
-      </View>
-
-      {/* controls: auto · orb · file */}
-      <View style={s.controls}>
-        <Pressable onPress={() => st.setSettings({ autoScan: !settings.autoScan })} style={[s.side, { borderColor: settings.autoScan ? t.good : t.line }]}>
-          <Rune name="sowilo" size={20} color={settings.autoScan ? t.good : t.faded} />
-          <Txt v="label" color={settings.autoScan ? t.good : t.faded} style={{ fontSize: 9, marginTop: 2 }}>
-            {settings.autoScan ? 'AUTO ON' : 'AUTO'}
-          </Txt>
-        </Pressable>
+              <Txt v="bodyBold" numberOfLines={1} color="#fff" style={{ fontSize: 11, marginTop: 3, maxWidth: 92, textAlign: 'center' }}>
+                {last.printedName ?? last.name}
+              </Txt>
+              <Txt v="small" numberOfLines={1} color={lastTier === 'bulk' ? '#ccc' : TIER_META[lastTier].color} style={{ fontSize: 11 }}>
+                {last.setCode} · {last.priceUsd == null ? '—' : money(last.priceUsd)}
+              </Txt>
+            </>
+          ) : (
+            <Txt v="small" color="#bbb" style={{ textAlign: 'center', fontSize: 11 }}>
+              Your last card shows here
+            </Txt>
+          )}
+        </View>
         <View style={{ alignItems: 'center' }}>
-          <Orb t={t} size={124} casting={scanning} onPress={doScan} />
-          <Txt v="label" color={scanning ? t.accent : t.faded} style={{ fontSize: 9, marginTop: -8 }}>
-            {scanning ? 'READING…' : cameraMode && settings.autoScan ? 'AUTO · TAP TO FORCE' : 'TOUCH TO SCAN'}
+          <Orb t={t} size={104} casting={scanning || (settings.autoScan && cameraMode && (ph === 'found' || ph === 'locked' || ph === 'reading'))} onPress={orbTap} onLongPress={forceScan} />
+          <Txt v="label" color={settings.autoScan && cameraMode ? SCAN_BLUE : '#ccc'} style={{ fontSize: 9, marginTop: -6 }}>
+            {!cameraMode ? 'TOUCH THE ORB' : settings.autoScan ? 'AUTO SCRY · ON' : 'AUTO SCRY · OFF'}
           </Txt>
         </View>
-        <Pressable onPress={() => session.length && setSaveOpen(true)} style={[s.side, { borderColor: t.line, opacity: session.length ? 1 : 0.4 }]}>
-          <Rune name="othala" size={20} color={t.faded} />
-          <Txt v="label" color={t.faded} style={{ fontSize: 9, marginTop: 2 }}>
-            FILE {session.length || ''}
+        <Pressable onPress={() => setPileOpen(true)} style={s.side}>
+          <View style={[s.pileBtn, { borderColor: alpha(t.accent, 0.7) }]}>
+            <Rune name="othala" size={20} color={t.accent} />
+            <Txt v="num" color="#fff" style={{ fontSize: 16 }}>
+              {session.length}
+            </Txt>
+          </View>
+          <Txt v="label" color="#ddd" style={{ fontSize: 9, marginTop: 4 }}>
+            PILE
           </Txt>
         </Pressable>
-      </View>
-
-      {/* the pile */}
-      <View style={{ height: 92 }}>
-      {session.length > 0 ? (
-        <FlatList
-          horizontal
-          style={{ flexGrow: 0 }}
-          data={session.slice(0, 40)}
-          keyExtractor={(c) => c.uid}
-          showsHorizontalScrollIndicator={false}
-          contentContainerStyle={{ paddingHorizontal: 14, gap: 7, paddingTop: 4 }}
-          renderItem={({ item }) => {
-            const tr = tierFor(item.priceUsd, settings.dropThreshold);
-            return (
-              <Pressable onPress={() => setLastUid(item.uid)} onLongPress={() => setAmend(item)}>
-                <CardArt card={item} width={38} glow={tr !== 'bulk' ? TIER_META[tr].color : undefined} />
-                <Txt v="small" style={{ fontSize: 9, textAlign: 'center', marginTop: 2 }} color={tr !== 'bulk' ? TIER_META[tr].color : t.dim}>
-                  {money(item.priceUsd)}
-                </Txt>
-              </Pressable>
-            );
-          }}
-        />
-      ) : (
-        <Txt v="small" style={{ textAlign: 'center', marginTop: 18 }}>
-          Your pile shows up here. Long-press a card to fix it.
-        </Txt>
-      )}
       </View>
 
       {/* overlays */}
@@ -491,6 +411,22 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
       />
       <QuestSheet visible={questOpen} onClose={() => setQuestOpen(false)} onClaimed={showToast} />
       <BulkSheet visible={bulkOpen} onClose={() => setBulkOpen(false)} />
+      <PileSheet
+        visible={pileOpen}
+        onClose={() => setPileOpen(false)}
+        onFix={(c) => {
+          setPileOpen(false);
+          setAmend(c);
+        }}
+        onFile={() => {
+          setPileOpen(false);
+          setSaveOpen(true);
+        }}
+        onCosts={() => {
+          setPileOpen(false);
+          setBulkOpen(true);
+        }}
+      />
       <SaveSheet
         visible={saveOpen}
         cards={session}
@@ -516,6 +452,73 @@ export default function ScanScreen({ goPro, active }: { goPro: () => void; activ
         }}
       />
     </View>
+  );
+}
+
+/** The pile so far: every card with its set, language and price, and a fix-printing icon. */
+function PileSheet({ visible, onClose, onFix, onFile, onCosts }: { visible: boolean; onClose: () => void; onFix: (c: ScannedCard) => void; onFile: () => void; onCosts: () => void }) {
+  const t = useTheme();
+  const session = useStore((s) => s.session);
+  const threshold = useStore((s) => s.settings.dropThreshold);
+  const toggleFoil = useStore((s) => s.toggleFoil);
+  const value = session.reduce((a, c) => a + (c.priceUsd ?? 0), 0);
+  return (
+    <Sheet visible={visible} onClose={onClose} title={`This pile · ${session.length} ${session.length === 1 ? 'card' : 'cards'} · ${money(value)}`}>
+      {session.length ? (
+        <FlatList
+          style={{ maxHeight: Dimensions.get('window').height * 0.5 }}
+          data={session}
+          keyExtractor={(c) => c.uid}
+          renderItem={({ item }) => {
+            const tr = tierFor(item.priceUsd, threshold);
+            return (
+              <View style={[s.row, { borderColor: t.line }]}>
+                <CardArt card={item} width={40} zoomable glow={tr !== 'bulk' ? TIER_META[tr].color : undefined} />
+                <View style={{ flex: 1, marginLeft: 10 }}>
+                  <Txt v="bodyBold" numberOfLines={1}>
+                    {item.printedName ?? item.name}
+                  </Txt>
+                  <Txt v="small" numberOfLines={1}>
+                    {item.setCode} #{item.collectorNumber} · {item.setName}
+                  </Txt>
+                  <View style={{ flexDirection: 'row', gap: 6, marginTop: 3 }}>
+                    <Pressable onPress={() => toggleFoil(item.uid)} style={[s.tag, { borderColor: item.foil ? t.accent : t.line }]}>
+                      <Txt v="label" color={item.foil ? t.accent : t.faded} style={{ fontSize: 8 }}>
+                        {item.foil ? 'FOIL' : 'NON-FOIL'}
+                      </Txt>
+                    </Pressable>
+                    {item.lang && item.lang !== 'en' ? (
+                      <View style={[s.tag, { borderColor: t.accent2 }]}>
+                        <Txt v="label" color={t.accent2} style={{ fontSize: 8 }}>
+                          {langName(item.lang).toUpperCase()}
+                        </Txt>
+                      </View>
+                    ) : null}
+                  </View>
+                </View>
+                <Txt v="bodyBold" color={tr !== 'bulk' ? TIER_META[tr].color : t.ink}>
+                  {money(item.priceUsd)}
+                </Txt>
+                <Pressable onPress={() => onFix(item)} hitSlop={10} style={[s.fixBtn, { borderColor: t.accent }]}>
+                  <Txt v="bodyBold" color={t.accent}>
+                    ⇄
+                  </Txt>
+                </Pressable>
+              </View>
+            );
+          }}
+        />
+      ) : (
+        <Txt v="flavor">Nothing yet. Hold a card up to the camera.</Txt>
+      )}
+      <Txt v="small" style={{ marginTop: 8 }}>
+        ⇄ changes the set or printing if the scan picked the wrong one.
+      </Txt>
+      <View style={{ flexDirection: 'row', gap: 10, marginTop: 12 }}>
+        <Btn title="Costs" kind="ghost" style={{ flex: 1 }} onPress={onCosts} />
+        <Btn title="File into a collection" style={{ flex: 2 }} disabled={!session.length} onPress={onFile} />
+      </View>
+    </Sheet>
   );
 }
 
@@ -592,21 +595,20 @@ function BulkSheet({ visible, onClose }: { visible: boolean; onClose: () => void
 }
 
 const s = StyleSheet.create({
-  top: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 16, paddingTop: 4 },
-  questRow: { flexDirection: 'row', alignItems: 'center', gap: 8, marginHorizontal: 14, marginTop: 8, borderWidth: 1, borderRadius: 4, paddingHorizontal: 10, paddingVertical: 6 },
-  mana: { flexDirection: 'row', alignItems: 'center', gap: 7, borderWidth: 1, borderRadius: 3, paddingHorizontal: 10, paddingVertical: 6 },
-  vial: { width: 6, height: 12, borderRadius: 3 },
-  finder: { flex: 1, marginHorizontal: 14, marginTop: 10, borderRadius: 8, overflow: 'hidden', alignItems: 'center', justifyContent: 'center', borderWidth: 1, minHeight: 190 },
-  corner: { position: 'absolute', width: 30, height: 30 },
-  shade: { position: 'absolute', backgroundColor: '#00000073' },
-  thumb: { position: 'absolute', top: 10, left: 10 },
-  statusPill: { position: 'absolute', bottom: 10, flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#000000A6', borderWidth: 1, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 4 },
+  fadeTop: { position: 'absolute', top: 0, left: 0, right: 0, height: 120 },
+  fadeBottom: { position: 'absolute', bottom: 0, left: 0, right: 0, height: 190 },
+  topBar: { position: 'absolute', top: 8, left: 10, right: 10, flexDirection: 'row', alignItems: 'center', gap: 6 },
+  chip: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#000000A0', borderWidth: 1, borderRadius: 99, paddingHorizontal: 10, paddingVertical: 5 },
+  statusWrap: { position: 'absolute', top: 52, left: 0, right: 0, alignItems: 'center' },
+  statusPill: { flexDirection: 'row', alignItems: 'center', gap: 6, backgroundColor: '#000000A6', borderWidth: 1, borderRadius: 99, paddingHorizontal: 12, paddingVertical: 5 },
   statusDot: { width: 7, height: 7, borderRadius: 4 },
-  beam: { position: 'absolute', top: 15, left: 8, right: 8, height: 4 },
-  reading: { position: 'absolute', bottom: 10, letterSpacing: 3 },
-  result: { flexDirection: 'row', alignItems: 'center', paddingHorizontal: 18, paddingTop: 10, height: 82 },
-  tag: { borderWidth: 1, borderRadius: 2, paddingHorizontal: 6, paddingVertical: 2 },
-  controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-evenly', marginTop: -4 },
-  side: { width: 70, height: 54, borderRadius: 4, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
-  toast: { position: 'absolute', alignSelf: 'center', top: 70, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 4, borderWidth: 1, maxWidth: '88%' },
+  corner: { position: 'absolute', width: 30, height: 30 },
+  bottom: { position: 'absolute', bottom: 8, left: 0, right: 0, flexDirection: 'row', alignItems: 'flex-end', justifyContent: 'space-evenly' },
+  side: { width: 96, alignItems: 'center', paddingBottom: 10 },
+  fixBadge: { position: 'absolute', right: -8, top: -8, width: 22, height: 22, borderRadius: 11, borderWidth: 1, alignItems: 'center', justifyContent: 'center' },
+  pileBtn: { width: 56, height: 56, borderRadius: 28, borderWidth: 1.5, backgroundColor: '#000000A0', alignItems: 'center', justifyContent: 'center' },
+  row: { flexDirection: 'row', alignItems: 'center', paddingVertical: 8, borderBottomWidth: StyleSheet.hairlineWidth, gap: 6 },
+  tag: { borderWidth: 1, borderRadius: 2, paddingHorizontal: 5, paddingVertical: 1 },
+  fixBtn: { width: 30, height: 30, borderRadius: 15, borderWidth: 1, alignItems: 'center', justifyContent: 'center', marginLeft: 6 },
+  toast: { position: 'absolute', alignSelf: 'center', top: 92, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 4, borderWidth: 1, maxWidth: '88%' },
 });

@@ -21,7 +21,7 @@ jobs:
       - run: npm ci
       - run: npx tsc --noEmit
       - name: Card recognition tests
-        run: npx --yes tsx tools/test-parse.ts && npx --yes tsx --tsconfig tools/tsconfig.test.json tools/test-match.ts && npx --yes tsx --tsconfig tools/tsconfig.test.json tools/test-layout.ts
+        run: npx --yes tsx tools/test-parse.ts && npx --yes tsx --tsconfig tools/tsconfig.test.json tools/test-match.ts && npx --yes tsx --tsconfig tools/tsconfig.test.json tools/test-layout.ts && npx --yes tsx --tsconfig tools/tsconfig.test.json tools/test-names.ts
       - name: Apply the diagnostic variant
         run: |
           if [ "${{ matrix.variant }}" = "A-no-scanner" ]; then

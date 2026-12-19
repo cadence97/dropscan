@@ -1,15 +1,19 @@
 import { CameraView } from 'expo-camera';
 import { File } from 'expo-file-system';
-import { analyze, visionAvailable } from '../../modules/dropscan-vision';
+import { findNodeHandle } from 'react-native';
+import { analyze, analyzeView, visionAvailable, VisionResult } from '../../modules/dropscan-vision';
 import { Border } from './match';
 import { borderFrom, Quad, quadSize, readRegions, Rect, rectQuad, textFits } from './layout';
 
 /**
- * One look at the card: a silent photo, handed to the on-device vision module,
- * which finds the card's corners and reads every line of text with its position.
- * No network, no cost, roughly half a second on a mid-range phone.
+ * Two ways to look at the card, both read on the phone:
+ *  - glance(): copies the frame the live preview is showing (no shutter, ~20 ms) and
+ *    reads it. This is what auto-scan runs several times a second.
+ *  - look(): takes a real photo first. Sharper, slower: used when a card sits in the
+ *    frame but glances can't read it (focus, glare).
  */
 export type { Rect } from './layout';
+export { pickPictureSize } from './layout';
 
 export interface Look {
   title: string[];
@@ -18,6 +22,8 @@ export interface Look {
   border: Border;
   /** the card's outline (viewfinder px) when its edges were found and agree with the text */
   quad: Quad | null;
+  /** art fingerprint of the found card, for picking the printing by its picture */
+  art: number[] | null;
   /** some text was seen at all */
   anyText: boolean;
   /** a card was found but it's small in the frame */
@@ -27,6 +33,45 @@ export interface Look {
 
 export const ocrAvailable = visionAvailable;
 
+function toLook(r: VisionResult, guide: Rect, t0: number): Look {
+  const found = r.card ? r.card.slice(0, 8) : null;
+  const quad = found && textFits(r.lines, found) ? found : null;
+  const regions = readRegions(r.lines, quad ?? rectQuad(guide));
+  return {
+    title: regions.title,
+    footer: regions.footer,
+    whole: regions.all,
+    border: quad ? borderFrom(r.border) : null,
+    quad,
+    art: quad ? r.art ?? null : null,
+    anyText: r.lines.some((l) => /[A-Za-z]{3}/.test(l.t)),
+    far: !!quad && quadSize(quad).w < guide.w * 0.5,
+    ms: Date.now() - t0,
+  };
+}
+
+let previewWorks = true;
+
+/** Fast path: read the live preview frame. Returns null if the frame couldn't be copied. */
+export async function glance(cam: CameraView, finder: { w: number; h: number }, guide: Rect): Promise<Look | null> {
+  if (!previewWorks) return null;
+  const t0 = Date.now();
+  const tag = findNodeHandle(cam as any);
+  if (!tag) return null;
+  try {
+    const r = await analyzeView(tag, finder.w, finder.h);
+    if (r.grabbed === false) return null;
+    return toLook(r, guide, t0);
+  } catch (e: any) {
+    // a phone that can't copy preview frames: use photos from now on
+    if (/not available/i.test(String(e?.message))) previewWorks = false;
+    return null;
+  }
+}
+
+export const previewSupported = () => previewWorks;
+
+/** Sharp path: a real photo, then read it. */
 export async function look(cam: CameraView, finder: { w: number; h: number }, guide: Rect): Promise<Look | null> {
   const t0 = Date.now();
   let photo;
@@ -37,20 +82,7 @@ export async function look(cam: CameraView, finder: { w: number; h: number }, gu
   }
   if (!photo?.uri) return null;
   try {
-    const r = await analyze(photo.uri, finder.w, finder.h);
-    const found = r.card ? r.card.slice(0, 8) : null;
-    const quad = found && textFits(r.lines, found) ? found : null;
-    const regions = readRegions(r.lines, quad ?? rectQuad(guide));
-    return {
-      title: regions.title,
-      footer: regions.footer,
-      whole: regions.all,
-      border: quad ? borderFrom(r.border) : null,
-      quad,
-      anyText: r.lines.some((l) => /[A-Za-z]{3}/.test(l.t)),
-      far: !!quad && quadSize(quad).w < guide.w * 0.5,
-      ms: Date.now() - t0,
-    };
+    return toLook(await analyze(photo.uri, finder.w, finder.h), guide, t0);
   } catch {
     return null;
   } finally {
@@ -60,5 +92,3 @@ export async function look(cam: CameraView, finder: { w: number; h: number }, gu
     } catch {}
   }
 }
-
-export { pickPictureSize } from './layout';

@@ -35,5 +35,9 @@ android {
     implementation 'com.google.android.gms:play-services-mlkit-text-recognition:19.0.1'
     // Tasks.await(): only a floor, Gradle keeps whatever newer version ML Kit brings
     implementation 'com.google.android.gms:play-services-tasks:18.1.0'
+    // the camera preview view lives in expo-camera, which ships CameraX 1.6.0
+    compileOnly 'androidx.camera:camera-view:1.6.0'
+    // UIManagerHelper, to find the camera view from its React tag
+    implementation 'com.facebook.react:react-android'
   }
 }

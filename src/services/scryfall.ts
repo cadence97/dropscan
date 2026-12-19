@@ -94,6 +94,12 @@ export function mapCard(c: any, foil = false): ScannedCard {
     colors: c.colors ?? face.colors ?? [],
     oracleText: c.oracle_text ?? face.oracle_text ?? '',
     scannedAt: Date.now(),
+    lang: c.lang ?? 'en',
+    printedName: c.lang && c.lang !== 'en' ? c.printed_name ?? face.printed_name ?? undefined : undefined,
+    borderColor: c.border_color,
+    frame: c.frame,
+    year: parseInt(String(c.released_at ?? '').slice(0, 4), 10) || undefined,
+    artCrop: c.image_uris?.art_crop ?? face.image_uris?.art_crop,
   };
 }
 
@@ -150,6 +156,19 @@ export async function pricesFor(ids: string[]): Promise<Record<string, PriceMap>
   for (let i = 0; i < ids.length; i += 75) {
     const r = await get('/cards/collection', { identifiers: ids.slice(i, i + 75).map((id) => ({ id })) });
     (r.data ?? []).forEach((c: any) => (out[c.id] = scryPrices(c)));
+  }
+  return out;
+}
+
+/** Border, frame, year, language and art for cards scanned before those were stored. */
+export async function detailsFor(ids: string[]): Promise<Record<string, Partial<ScannedCard>>> {
+  const out: Record<string, Partial<ScannedCard>> = {};
+  for (let i = 0; i < ids.length; i += 75) {
+    const r = await get('/cards/collection', { identifiers: ids.slice(i, i + 75).map((id) => ({ id })) });
+    (r.data ?? []).forEach((c: any) => {
+      const m = mapCard(c);
+      out[c.id] = { lang: m.lang, printedName: m.printedName, borderColor: m.borderColor, frame: m.frame, year: m.year, artCrop: m.artCrop };
+    });
   }
   return out;
 }

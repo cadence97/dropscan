@@ -1,4 +1,11 @@
 {
   "extends": "../tsconfig.json",
-  "compilerOptions": { "baseUrl": "..", "paths": { "react-native": ["tools/stubs/react-native.ts"] } }
+  "compilerOptions": {
+    "baseUrl": "..",
+    "paths": {
+      "react-native": ["tools/stubs/react-native.ts"],
+      "@react-native-async-storage/async-storage": ["tools/stubs/async-storage.ts"],
+      "expo-modules-core": ["tools/stubs/expo-modules-core.ts"]
+    }
+  }
 }

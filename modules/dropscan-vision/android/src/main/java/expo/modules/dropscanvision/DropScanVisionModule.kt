@@ -2,32 +2,49 @@ package expo.modules.dropscanvision
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Matrix
+import android.graphics.Paint
 import android.media.ExifInterface
+import android.os.Handler
+import android.os.Looper
+import android.view.View
+import android.view.ViewGroup
+import androidx.camera.view.PreviewView
+import com.facebook.react.bridge.ReactContext
+import com.facebook.react.uimanager.UIManagerHelper
+import com.google.android.gms.tasks.Tasks
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
 import com.google.mlkit.vision.text.latin.TextRecognizerOptions
 import expo.modules.kotlin.exception.CodedException
 import expo.modules.kotlin.modules.Module
 import expo.modules.kotlin.modules.ModuleDefinition
-import com.google.android.gms.tasks.Tasks
 import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * One call per camera photo:
- *  1. crop the photo to what the viewfinder actually shows (the preview is "cover" scaled),
- *  2. find the card's four corners (CardFinder, ~10 ms),
- *  3. sample the border colour just inside the card's left and right edges,
- *  4. read every line of text with ML Kit, each with its box.
- * Everything comes back in viewfinder pixels so the app can draw the outline directly.
+ * Card vision for DropScan, all on the phone:
+ *  - analyzeView: grabs the frame the camera preview is showing right now (no shutter,
+ *    no photo file, ~20 ms) and reads it. This is the fast path for auto-scan.
+ *  - analyze: same, from a saved photo (sharper; used when a card is hard to read).
+ * Each look finds the card's corners (CardFinder), samples the border colour, makes an
+ * art fingerprint (ArtPrint) and reads every text line with ML Kit, all in viewfinder px.
+ *  - artDistance: compares a fingerprint with printings' art images to pick the printing.
  */
 class DropScanVisionModule : Module() {
   private val recognizer by lazy { TextRecognition.getClient(TextRecognizerOptions.DEFAULT_OPTIONS) }
+  private val pool by lazy { Executors.newFixedThreadPool(4) }
+  private val artCache = ConcurrentHashMap<String, FloatArray>()
   private var crashFile: File? = null
   private var bootFile: File? = null
 
@@ -71,126 +88,246 @@ class DropScanVisionModule : Module() {
     AsyncFunction("analyze") { uri: String, finderW: Double, finderH: Double ->
       analyzePhoto(uri, finderW, finderH)
     }
+
+    AsyncFunction("analyzeView") { viewTag: Int, finderW: Double, finderH: Double ->
+      analyzePreview(viewTag, finderW, finderH)
+    }
+
+    AsyncFunction("artDistance") { sig: List<Double>, urls: List<String> ->
+      artDistances(sig, urls)
+    }
   }
 
-  /** Runs on Expo's background queue, so it can wait for ML Kit directly. */
-  private fun analyzePhoto(uri: String, finderW: Double, finderH: Double): Map<String, Any?> {
-      val t0 = System.currentTimeMillis()
-      val toFree = ArrayList<Bitmap>()
-      fun free() = toFree.forEach { if (!it.isRecycled) it.recycle() }
+  // ---------------------------------------------------------------- frames
+
+  /** The camera preview's current frame. Null if the view isn't there or can't be copied. */
+  private fun grabPreview(viewTag: Int): Bitmap? {
+    val ctx = appContext.reactContext as? ReactContext ?: return null
+    var out: Bitmap? = null
+    val done = CountDownLatch(1)
+    Handler(Looper.getMainLooper()).post {
       try {
-        val path = uri.removePrefix("file://")
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeFile(path, bounds)
-        if (bounds.outWidth <= 0 || finderW <= 0 || finderH <= 0) throw IllegalArgumentException("Unreadable photo")
-        var sample = 1
-        while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
-        var bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
-          ?: throw IllegalArgumentException("Could not decode photo")
-        toFree.add(bmp)
-        val deg = when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
-          ExifInterface.ORIENTATION_ROTATE_90 -> 90f
-          ExifInterface.ORIENTATION_ROTATE_180 -> 180f
-          ExifInterface.ORIENTATION_ROTATE_270 -> 270f
-          else -> 0f
-        }
-        if (deg != 0f) {
-          bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
-          toFree.add(bmp)
-        }
-
-        // the part of the photo under the viewfinder
-        val W = bmp.width
-        val H = bmp.height
-        val s = max(finderW / W, finderH / H)
-        val vw = min(W, (finderW / s).roundToInt()).coerceAtLeast(16)
-        val vh = min(H, (finderH / s).roundToInt()).coerceAtLeast(16)
-        val vx = ((W - vw) / 2).coerceAtLeast(0)
-        val vy = ((H - vh) / 2).coerceAtLeast(0)
-        val vis = Bitmap.createBitmap(bmp, vx, vy, vw, vh)
-        toFree.add(vis)
-        val toFinder = finderW / vw // visible-photo px -> viewfinder px
-
-        // 2. the card's corners, found on a small grey copy
-        val sw = 240
-        val sh = max(16, (vh.toDouble() * sw / vw).roundToInt())
-        val small = Bitmap.createScaledBitmap(vis, sw, sh, true)
-        toFree.add(small)
-        val px = IntArray(sw * sh)
-        small.getPixels(px, 0, sw, 0, 0, sw, sh)
-        val grey = IntArray(sw * sh) { i ->
-          val c = px[i]
-          (Color.red(c) * 54 + Color.green(c) * 183 + Color.blue(c) * 19) shr 8
-        }
-        val quad = CardFinder.find(grey, sw, sh)
-        val smallToFinder = finderW / sw
-
-        // 3. border colour, sampled a little inside the left and right sides
-        var border: List<Int>? = null
-        if (quad != null) {
-          var r = 0L; var g = 0L; var b = 0L; var n = 0
-          for (side in 0..1) {
-            val u = if (side == 0) 0.022 else 0.978
-            for (k in 0..10) {
-              val v = 0.25 + 0.05 * k
-              val x = bilerp(quad, u, v, 0).roundToInt()
-              val y = bilerp(quad, u, v, 1).roundToInt()
-              if (x in 0 until sw && y in 0 until sh) {
-                val c = px[y * sw + x]
-                r += Color.red(c); g += Color.green(c); b += Color.blue(c); n++
-              }
-            }
-          }
-          if (n > 0) border = listOf((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
-        }
-
-        // 4. text: read just the card (plus a margin) when we found it, else the whole view
-        var ox = 0
-        var oy = 0
-        var ow = vw
-        var oh = vh
-        if (quad != null) {
-          val k = vw.toDouble() / sw
-          val xs = doubleArrayOf(quad[0], quad[2], quad[4], quad[6]).map { it * k }
-          val ys = doubleArrayOf(quad[1], quad[3], quad[5], quad[7]).map { it * k }
-          val mx = (xs.max() - xs.min()) * 0.06
-          val my = (ys.max() - ys.min()) * 0.05
-          ox = (xs.min() - mx).roundToInt().coerceIn(0, vw - 16)
-          oy = (ys.min() - my).roundToInt().coerceIn(0, vh - 16)
-          ow = ((xs.max() + mx).roundToInt() - ox).coerceIn(16, vw - ox)
-          oh = ((ys.max() + my).roundToInt() - oy).coerceIn(16, vh - oy)
-        }
-        val ocrBmp = if (ox == 0 && oy == 0 && ow == vw && oh == vh) vis else Bitmap.createBitmap(vis, ox, oy, ow, oh).also { toFree.add(it) }
-
-        val text = Tasks.await(recognizer.process(InputImage.fromBitmap(ocrBmp, 0)), 15, TimeUnit.SECONDS)
-            val lines = ArrayList<Map<String, Any>>()
-            for (block in text.textBlocks) {
-              for (line in block.lines) {
-                val bb = line.boundingBox ?: continue
-                lines.add(
-                  mapOf(
-                    "t" to line.text,
-                    "x" to (ox + bb.left) * toFinder,
-                    "y" to (oy + bb.top) * toFinder,
-                    "w" to bb.width() * toFinder,
-                    "h" to bb.height() * toFinder
-                  )
-                )
-              }
-            }
-            val out = HashMap<String, Any?>()
-            out["lines"] = lines
-            out["card"] = quad?.let { q -> (0 until 8).map { q[it] * smallToFinder } + q[8] }
-            out["border"] = border
-            out["ms"] = System.currentTimeMillis() - t0
-            return out
-      } catch (e: Throwable) {
-        throw CodedException("ANALYZE_FAILED", e.message ?: "Could not analyse photo", e)
+        val root = UIManagerHelper.getUIManagerForReactTag(ctx, viewTag)?.resolveView(viewTag)
+        out = findPreview(root)?.bitmap
+      } catch (_: Throwable) {
       } finally {
-        free()
+        done.countDown()
       }
+    }
+    done.await(1500, TimeUnit.MILLISECONDS)
+    return out
   }
 
+  private fun findPreview(v: View?): PreviewView? {
+    if (v == null) return null
+    if (v is PreviewView) return v
+    if (v is ViewGroup) for (i in 0 until v.childCount) findPreview(v.getChildAt(i))?.let { return it }
+    return null
+  }
+
+  private fun analyzePreview(viewTag: Int, finderW: Double, finderH: Double): Map<String, Any?> {
+    val t0 = System.currentTimeMillis()
+    val frame = grabPreview(viewTag) ?: return mapOf("grabbed" to false)
+    val toFree = arrayListOf(frame)
+    try {
+      // the preview view is the viewfinder, so its pixels map straight onto it
+      return analyzeVisible(frame, finderW, toFree, t0) + ("grabbed" to true)
+    } catch (e: Throwable) {
+      throw CodedException("ANALYZE_FAILED", e.message ?: "Could not read the camera frame", e)
+    } finally {
+      toFree.forEach { if (!it.isRecycled) it.recycle() }
+    }
+  }
+
+  private fun analyzePhoto(uri: String, finderW: Double, finderH: Double): Map<String, Any?> {
+    val t0 = System.currentTimeMillis()
+    val toFree = ArrayList<Bitmap>()
+    try {
+      val path = uri.removePrefix("file://")
+      val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeFile(path, bounds)
+      if (bounds.outWidth <= 0 || finderW <= 0 || finderH <= 0) throw IllegalArgumentException("Unreadable photo")
+      var sample = 1
+      while (max(bounds.outWidth, bounds.outHeight) / (sample * 2) >= 1600) sample *= 2
+      var bmp = BitmapFactory.decodeFile(path, BitmapFactory.Options().apply { inSampleSize = sample })
+        ?: throw IllegalArgumentException("Could not decode photo")
+      toFree.add(bmp)
+      val deg = when (ExifInterface(path).getAttributeInt(ExifInterface.TAG_ORIENTATION, ExifInterface.ORIENTATION_NORMAL)) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> 90f
+        ExifInterface.ORIENTATION_ROTATE_180 -> 180f
+        ExifInterface.ORIENTATION_ROTATE_270 -> 270f
+        else -> 0f
+      }
+      if (deg != 0f) {
+        bmp = Bitmap.createBitmap(bmp, 0, 0, bmp.width, bmp.height, Matrix().apply { postRotate(deg) }, true)
+        toFree.add(bmp)
+      }
+      // the part of the photo under the viewfinder (the preview is "cover" scaled)
+      val W = bmp.width
+      val H = bmp.height
+      val s = max(finderW / W, finderH / H)
+      val vw = min(W, (finderW / s).roundToInt()).coerceAtLeast(16)
+      val vh = min(H, (finderH / s).roundToInt()).coerceAtLeast(16)
+      val vis = Bitmap.createBitmap(bmp, ((W - vw) / 2).coerceAtLeast(0), ((H - vh) / 2).coerceAtLeast(0), vw, vh)
+      toFree.add(vis)
+      return analyzeVisible(vis, finderW, toFree, t0)
+    } catch (e: Throwable) {
+      throw CodedException("ANALYZE_FAILED", e.message ?: "Could not analyse photo", e)
+    } finally {
+      toFree.forEach { if (!it.isRecycled) it.recycle() }
+    }
+  }
+
+  // ---------------------------------------------------------------- one look
+
+  /** vis = exactly what the viewfinder shows. */
+  private fun analyzeVisible(vis: Bitmap, finderW: Double, toFree: ArrayList<Bitmap>, t0: Long): Map<String, Any?> {
+    val vw = vis.width
+    val vh = vis.height
+    val toFinder = finderW / vw
+
+    // card corners on a small grey copy
+    val sw = 240
+    val sh = max(16, (vh.toDouble() * sw / vw).roundToInt())
+    val small = Bitmap.createScaledBitmap(vis, sw, sh, true)
+    toFree.add(small)
+    val px = IntArray(sw * sh)
+    small.getPixels(px, 0, sw, 0, 0, sw, sh)
+    val grey = IntArray(sw * sh) { i ->
+      val c = px[i]
+      (Color.red(c) * 54 + Color.green(c) * 183 + Color.blue(c) * 19) shr 8
+    }
+    val quad = CardFinder.find(grey, sw, sh)
+    val smallToFinder = finderW / sw
+
+    // border colour, a little inside the left and right sides
+    var border: List<Int>? = null
+    var art: List<Double>? = null
+    if (quad != null) {
+      var r = 0L; var g = 0L; var b = 0L; var n = 0
+      for (side in 0..1) {
+        val u = if (side == 0) 0.022 else 0.978
+        for (k in 0..10) {
+          val v = 0.25 + 0.05 * k
+          val x = bilerp(quad, u, v, 0).roundToInt()
+          val y = bilerp(quad, u, v, 1).roundToInt()
+          if (x in 0 until sw && y in 0 until sh) {
+            val c = px[y * sw + x]
+            r += Color.red(c); g += Color.green(c); b += Color.blue(c); n++
+          }
+        }
+      }
+      if (n > 0) border = listOf((r / n).toInt(), (g / n).toInt(), (b / n).toInt())
+      art = try { artFromCard(vis, quad, vw.toDouble() / sw)?.map { it.toDouble() } } catch (_: Throwable) { null }
+    }
+
+    // text: read just the card (plus a margin) when we found it, else the whole view
+    var ox = 0
+    var oy = 0
+    var ow = vw
+    var oh = vh
+    if (quad != null) {
+      val k = vw.toDouble() / sw
+      val xs = doubleArrayOf(quad[0], quad[2], quad[4], quad[6]).map { it * k }
+      val ys = doubleArrayOf(quad[1], quad[3], quad[5], quad[7]).map { it * k }
+      val mx = (xs.max() - xs.min()) * 0.06
+      val my = (ys.max() - ys.min()) * 0.05
+      ox = (xs.min() - mx).roundToInt().coerceIn(0, vw - 16)
+      oy = (ys.min() - my).roundToInt().coerceIn(0, vh - 16)
+      ow = ((xs.max() + mx).roundToInt() - ox).coerceIn(16, vw - ox)
+      oh = ((ys.max() + my).roundToInt() - oy).coerceIn(16, vh - oy)
+    }
+    val ocrBmp = if (ox == 0 && oy == 0 && ow == vw && oh == vh) vis else Bitmap.createBitmap(vis, ox, oy, ow, oh).also { toFree.add(it) }
+    val text = Tasks.await(recognizer.process(InputImage.fromBitmap(ocrBmp, 0)), 15, TimeUnit.SECONDS)
+    val lines = ArrayList<Map<String, Any>>()
+    for (block in text.textBlocks) {
+      for (line in block.lines) {
+        val bb = line.boundingBox ?: continue
+        lines.add(
+          mapOf(
+            "t" to line.text,
+            "x" to (ox + bb.left) * toFinder,
+            "y" to (oy + bb.top) * toFinder,
+            "w" to bb.width() * toFinder,
+            "h" to bb.height() * toFinder
+          )
+        )
+      }
+    }
+    val out = HashMap<String, Any?>()
+    out["lines"] = lines
+    out["card"] = quad?.let { q -> (0 until 8).map { q[it] * smallToFinder } + q[8] }
+    out["border"] = border
+    out["art"] = art
+    out["ms"] = System.currentTimeMillis() - t0
+    return out
+  }
+
+  // ---------------------------------------------------------------- art
+
+  /** Straighten the card (any tilt) onto a 126 x 176 canvas, cut out the art box, fingerprint it. */
+  private fun artFromCard(vis: Bitmap, quad: DoubleArray, k: Double): FloatArray? {
+    val cw = 126
+    val ch = 176
+    val src = floatArrayOf(
+      (quad[0] * k).toFloat(), (quad[1] * k).toFloat(),
+      (quad[2] * k).toFloat(), (quad[3] * k).toFloat(),
+      (quad[4] * k).toFloat(), (quad[5] * k).toFloat(),
+      (quad[6] * k).toFloat(), (quad[7] * k).toFloat()
+    )
+    val dst = floatArrayOf(0f, 0f, cw.toFloat(), 0f, cw.toFloat(), ch.toFloat(), 0f, ch.toFloat())
+    val m = Matrix()
+    if (!m.setPolyToPoly(src, 0, dst, 0, 4)) return null
+    val flat = Bitmap.createBitmap(cw, ch, Bitmap.Config.ARGB_8888)
+    try {
+      Canvas(flat).drawBitmap(vis, m, Paint(Paint.FILTER_BITMAP_FLAG))
+      // the art box of a modern card; close enough for old frames too
+      val ax = (cw * 0.08).roundToInt()
+      val ay = (ch * 0.115).roundToInt()
+      val aw = (cw * 0.84).roundToInt()
+      val ah = (ch * 0.43).roundToInt()
+      val p = IntArray(aw * ah)
+      flat.getPixels(p, 0, aw, ax, ay, aw, ah)
+      return ArtPrint.fromPixels(p, aw, ah)
+    } finally {
+      flat.recycle()
+    }
+  }
+
+  /** Fingerprint of a printing's art_crop image (downloaded once, then cached). */
+  private fun artOfUrl(url: String): FloatArray? {
+    artCache[url]?.let { return it }
+    val conn = URL(url).openConnection() as HttpURLConnection
+    conn.connectTimeout = 4000
+    conn.readTimeout = 5000
+    try {
+      val bytes = conn.inputStream.use { it.readBytes() }
+      val o = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+      BitmapFactory.decodeByteArray(bytes, 0, bytes.size, o)
+      var sample = 1
+      while (o.outWidth / (sample * 2) >= 96) sample *= 2
+      val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, BitmapFactory.Options().apply { inSampleSize = sample }) ?: return null
+      try {
+        val p = IntArray(bmp.width * bmp.height)
+        bmp.getPixels(p, 0, bmp.width, 0, 0, bmp.width, bmp.height)
+        val f = ArtPrint.fromPixels(p, bmp.width, bmp.height)
+        if (artCache.size > 400) artCache.clear()
+        artCache[url] = f
+        return f
+      } finally {
+        bmp.recycle()
+      }
+    } finally {
+      conn.disconnect()
+    }
+  }
+
+  /** Distance from the scanned art to each URL's art (lower = closer; 9 = couldn't load). */
+  private fun artDistances(sig: List<Double>, urls: List<String>): List<Double> {
+    val a = FloatArray(sig.size) { sig[it].toFloat() }
+    val jobs = urls.take(24).map { u -> pool.submit<Double> { try { ArtPrint.distance(a, artOfUrl(u)) } catch (_: Throwable) { 9.0 } } }
+    return jobs.map { j -> try { j.get(8, TimeUnit.SECONDS) } catch (_: Throwable) { 9.0 } }
+  }
 
   /** Point at (u, v) inside the card quad (tl, tr, br, bl), coordinate 0 = x, 1 = y. */
   private fun bilerp(q: DoubleArray, u: Double, v: Double, c: Int): Double {

@@ -22,6 +22,8 @@ import ChatScreen from './src/screens/ChatScreen';
 import ProfileScreen from './src/screens/ProfileScreen';
 import { startPriceWatch } from './src/services/priceWatch';
 import { checkForUpdate } from './src/services/updates';
+import { loadNames, setNameFetcher } from './src/scan/names';
+import { scryGet } from './src/services/scryfall';
 import { UpdateBanner } from './src/components/UpdateBanner';
 import { CrashReport } from './src/components/CrashReport';
 import { bootCheck, bootOk, saveCrash } from './modules/dropscan-vision';
@@ -75,6 +77,9 @@ export default function App() {
     initSfx();
     if (!useStore.getState().settings.premium) initAds();
     checkForUpdate();
+    // every card name, kept on the phone for instant name matching
+    setNameFetcher(scryGet);
+    loadNames();
     return startPriceWatch();
   }, []);
 

@@ -1,4 +1,5 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { detailsFor } from '../services/scryfall';
 import { Alert, Animated, FlatList, Platform, Pressable, ScrollView, View } from 'react-native';
 import { useStore } from '../store';
 import { Collection, ScannedCard } from '../types';
@@ -10,6 +11,8 @@ import { groupCards, shareText, toCSV, toDeckList } from '../services/exporter';
 import Binder from '../components/Binder';
 import SetTracker from '../components/SetTracker';
 import Risers from '../components/Risers';
+import AmendSheet from '../components/AmendSheet';
+import { langName } from '../services/langs';
 
 type Seg = 'piles' | 'sets' | 'risers';
 
@@ -105,7 +108,18 @@ export default function CollectionsScreen() {
   );
 }
 
-type Sort = 'value' | 'name' | 'recent';
+type Sort = 'value' | 'name' | 'set' | 'recent';
+type Filter = 'all' | 'vintage' | 'white' | 'black' | 'foreign';
+
+/** Old frames (1993 / 1997) or printed before 2003 count as vintage. */
+const isVintage = (c: ScannedCard) => c.frame === '1993' || c.frame === '1997' || (!!c.year && c.year <= 2003);
+const FILTERS: { k: Filter; label: string; test: (c: ScannedCard) => boolean }[] = [
+  { k: 'all', label: 'All', test: () => true },
+  { k: 'vintage', label: 'Vintage', test: isVintage },
+  { k: 'white', label: 'White border', test: (c) => c.borderColor === 'white' },
+  { k: 'black', label: 'Black border', test: (c) => c.borderColor === 'black' },
+  { k: 'foreign', label: 'Foreign', test: (c) => !!c.lang && c.lang !== 'en' },
+];
 
 function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void }) {
   const t = useTheme();
@@ -119,13 +133,28 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
   const [renaming, setRenaming] = useState(false);
   const [newName, setNewName] = useState(col.name);
   const [view, setView] = useState<'grid' | 'binder'>('grid');
+  const [filter, setFilter] = useState<Filter>('all');
+  const [fix, setFix] = useState<ScannedCard | null>(null);
+  const update = useStore((s) => s.updateInCollection);
 
   const cards = useMemo(() => {
-    let list = col.cards.filter((c) => !q || c.name.toLowerCase().includes(q.toLowerCase()));
+    const ql = q.toLowerCase();
+    const f = FILTERS.find((x) => x.k === filter)!.test;
+    let list = col.cards.filter((c) => f(c) && (!q || c.name.toLowerCase().includes(ql) || (c.printedName ?? '').toLowerCase().includes(ql) || langName(c.lang).toLowerCase().includes(ql)));
     if (sort === 'value') list = [...list].sort((a, b) => (b.priceUsd ?? 0) - (a.priceUsd ?? 0));
     if (sort === 'name') list = [...list].sort((a, b) => a.name.localeCompare(b.name));
+    if (sort === 'set') list = [...list].sort((a, b) => a.setName.localeCompare(b.setName) || a.collectorNumber.localeCompare(b.collectorNumber, undefined, { numeric: true }));
     return list;
-  }, [col.cards, sort, q]);
+  }, [col.cards, sort, q, filter]);
+  // cards scanned before border / language were stored: fetch those details once
+  useEffect(() => {
+    const missing = [...new Set(col.cards.filter((c) => c.borderColor === undefined && c.id && !c.id.startsWith('mock')).map((c) => c.id))];
+    if (!missing.length) return;
+    detailsFor(missing.slice(0, 300))
+      .then((d) => useStore.getState().patchCards(d))
+      .catch(() => {});
+  }, [col.id]);
+  const counts = useMemo(() => Object.fromEntries(FILTERS.map((x) => [x.k, col.cards.filter(x.test).length])), [col.cards]);
 
   const foils = col.cards.filter((c) => c.foil).length;
   const rares = col.cards.filter((c) => c.rarity === 'rare' || c.rarity === 'mythic').length;
@@ -144,9 +173,14 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
           <Chip label="Grid" active={view === 'grid'} onPress={() => setView('grid')} />
           <Chip label="Binder" active={view === 'binder'} onPress={() => setView('binder')} />
           <View style={{ width: 1, backgroundColor: t.line, marginRight: 8 }} />
-          {(['value', 'name', 'recent'] as Sort[]).map((k) => (
-            <Chip key={k} label={k === 'value' ? 'Most valuable' : k === 'name' ? 'A to Z' : 'Newest'} active={sort === k} onPress={() => setSort(k)} />
+          {(['value', 'name', 'set', 'recent'] as Sort[]).map((k) => (
+            <Chip key={k} label={k === 'value' ? 'Most valuable' : k === 'name' ? 'A to Z' : k === 'set' ? 'By set' : 'Newest'} active={sort === k} onPress={() => setSort(k)} />
           ))}
+        </ScrollView>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} style={{ marginBottom: 10, flexGrow: 0 }}>
+          {FILTERS.map((x) =>
+            x.k === 'all' || counts[x.k] ? <Chip key={x.k} label={x.k === 'all' ? 'All' : `${x.label} · ${counts[x.k]}`} active={filter === x.k} onPress={() => setFilter(x.k)} /> : null
+          )}
         </ScrollView>
       </View>
       {view === 'binder' ? (
@@ -164,7 +198,7 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
           <Pressable onPress={() => setSel(item)} style={{ flex: 1 / 3, marginBottom: 12, alignItems: 'center' }}>
             <CardArt card={item} width={104} />
             <Txt v="bodyBold" style={{ fontSize: 12, marginTop: 4 }} numberOfLines={1}>
-              {item.name}
+              {item.printedName ?? item.name}
             </Txt>
             <View style={{ flexDirection: 'row', alignItems: 'center', gap: 4 }}>
               <Txt v="small" color={t.value}>
@@ -172,6 +206,10 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
               </Txt>
               {item.foil ? <Sparkle size={9} color={t.accent} /> : null}
             </View>
+            <Txt v="small" numberOfLines={1} style={{ fontSize: 10 }} color={item.lang && item.lang !== 'en' ? t.accent2 : t.dim}>
+              {langName(item.lang)}
+              {item.borderColor === 'white' ? ' · White' : isVintage(item) ? ' · Vintage' : ''}
+            </Txt>
           </Pressable>
         )}
       />
@@ -182,18 +220,34 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
           <View style={{ alignItems: 'center' }}>
             <CardArt card={sel} width={200} zoomable />
             <Txt v="title" style={{ marginTop: 14, fontSize: 20 }}>
-              {sel.name}
+              {sel.printedName ?? sel.name}
             </Txt>
+            {sel.printedName ? <Txt v="flavor">{sel.name}</Txt> : null}
             <Txt v="small" style={{ marginTop: 4 }}>
               {sel.setName} ({sel.setCode}) #{sel.collectorNumber}
+            </Txt>
+            <Txt v="small" style={{ marginTop: 2 }}>
+              {langName(sel.lang)}
+              {sel.borderColor ? ` · ${sel.borderColor[0].toUpperCase()}${sel.borderColor.slice(1)} border` : ''}
+              {isVintage(sel) ? ' · Vintage' : ''}
+              {sel.year ? ` · ${sel.year}` : ''}
             </Txt>
             <Txt v="label" color={RARITY_COLOR[sel.rarity]} style={{ marginTop: 8 }}>
               {sel.rarity.toUpperCase()} · {sel.foil ? 'FOIL' : 'NON-FOIL'} · {sel.condition ?? 'NM'} · {money(sel.priceUsd)}
             </Txt>
             <Btn
-              title="Take it out of this pile"
+              title="⇄  Wrong set or printing? Fix it"
               kind="ghost"
               style={{ marginTop: 18, alignSelf: 'stretch' }}
+              onPress={() => {
+                setFix(sel);
+                setSel(null);
+              }}
+            />
+            <Btn
+              title="Take it out of this pile"
+              kind="ghost"
+              style={{ marginTop: 8, alignSelf: 'stretch' }}
               onPress={() => {
                 remove(col.id, sel.uid);
                 setSel(null);
@@ -202,6 +256,19 @@ function CollectionDetail({ col, onBack }: { col: Collection; onBack: () => void
           </View>
         )}
       </Sheet>
+
+      <AmendSheet
+        card={fix}
+        onClose={() => setFix(null)}
+        onDiscard={() => {
+          if (fix) remove(col.id, fix.uid);
+          setFix(null);
+        }}
+        onSave={(c) => {
+          if (fix) update(col.id, fix.uid, c);
+          setFix(null);
+        }}
+      />
 
       <Sheet visible={menu} onClose={() => setMenu(false)} title={col.name}>
         <View style={{ gap: 10 }}>

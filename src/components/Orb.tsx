@@ -13,7 +13,7 @@ const RING = ['fehu', 'ansuz', 'kenaz', 'sowilo', 'algiz', 'tiwaz', 'perthro', '
  *   → cast flash. The whole orb floats gently.
  * Everything runs on the native driver so it stays smooth on cheap phones.
  */
-export default function Orb({ t, size = 120, casting = false, onPress, mini = false }: { t: Theme; size?: number; casting?: boolean; onPress?: () => void; mini?: boolean }) {
+export default function Orb({ t, size = 120, casting = false, onPress, onLongPress, mini = false }: { t: Theme; size?: number; casting?: boolean; onPress?: () => void; onLongPress?: () => void; mini?: boolean }) {
   const spin = useRef(new Animated.Value(0)).current;
   const fast = useRef(new Animated.Value(0)).current;
   const breathe = useRef(new Animated.Value(0)).current;
@@ -103,6 +103,7 @@ export default function Orb({ t, size = 120, casting = false, onPress, mini = fa
   return (
     <Pressable
       onPress={onPress}
+      onLongPress={onLongPress}
       onPressIn={() => Animated.spring(press, { toValue: 0.92, useNativeDriver: true, speed: 40 }).start()}
       onPressOut={() => Animated.spring(press, { toValue: 1, useNativeDriver: true, friction: 4 }).start()}
       hitSlop={8}

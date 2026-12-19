@@ -91,6 +91,9 @@ interface State {
   renameCollection: (id: string, name: string) => void;
   addToCollections: (ids: string[], cards: ScannedCard[]) => void;
   removeFromCollection: (collId: string, cardUid: string) => void;
+  updateInCollection: (collId: string, cardUid: string, card: ScannedCard) => void;
+  /** fill in details (border, language…) on stored cards, matched by Scryfall id */
+  patchCards: (byId: Record<string, Partial<ScannedCard>>) => void;
   // decks
   createDeck: (name: string, format: DeckFormat) => string;
   deleteDeck: (id: string) => void;
@@ -225,6 +228,13 @@ export const useStore = create<State>()(
         });
         get().bump('files');
       },
+      patchCards: (byId) =>
+        set({
+          collections: get().collections.map((c) => ({ ...c, cards: c.cards.map((x) => (byId[x.id] ? { ...x, ...byId[x.id] } : x)) })),
+          session: get().session.map((x) => (byId[x.id] ? { ...x, ...byId[x.id] } : x)),
+        }),
+      updateInCollection: (collId, cardUid, card) =>
+        set({ collections: get().collections.map((c) => (c.id === collId ? { ...c, cards: c.cards.map((x) => (x.uid === cardUid ? { ...card, uid: cardUid } : x)) } : c)) }),
       removeFromCollection: (collId, cardUid) =>
         set({
           collections: get().collections.map((col) =>
